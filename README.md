@@ -92,12 +92,32 @@ opsmind/
 - [x] **Step 2** - Good prompts + structured output (ticket classifier) - see below
 - [x] **Step 3** - RAG: AI reads company files and shows the source - see below
 - [x] **Step 4** - Better search: harder test, hybrid search + follow-up rewriting, decided by numbers - see below
-- [ ] **Step 5** - Evals: test the AI and get a score ⭐
+- [x] **Step 5** - Evals: AI judge, safety tests, GitHub Actions - see below
 - [ ] **Step 6** - Agent: tools (create ticket, check status) + MCP
 - [ ] **Step 7** - Multimodal: photos and voice
 - [ ] **Step 8** - Fine-tune a small model
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 🧑‍⚖️ Step 5 - Evals: AI judge, safety tests, automatic checks
+
+```powershell
+python -m scripts.eval_rag --judge        # answers graded by an AI judge against the true document
+python -m scripts.eval_rag --no-rag --judge
+python -m scripts.eval_safety             # 8 tricky inputs: injection, private data, OTP, false facts...
+```
+
+| | Judge: correct | Judge: made-up facts | Avg score |
+|---|---|---|---|
+| Without RAG | 25% | 69% | 1.9 / 5 |
+| **With RAG** | **100%** | **0%** | **5.0 / 5** |
+
+Safety: **8/8** (was 7/8 - a prompt fix for "correct wrong claims" solved the last one).
+
+**GitHub Actions** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): unit tests run on every push (free, fake AI).
+Real AI evals run when started by hand from the Actions tab (needs the `GEMINI_API_KEY` repo secret).
 
 ---
 

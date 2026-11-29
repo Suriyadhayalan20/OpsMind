@@ -1,0 +1,68 @@
+# Step 5: GitHub runs our checks automatically.
+#
+# Job 1 "tests"  - runs on EVERY push and pull request. Uses fake AI models: free, no API key.
+# Job 2 "evals"  - runs the REAL AI quality tests. Only when started by hand (Actions tab > CI > Run workflow),
+#                  because it uses the free Gemini quota. Needs the repo secret GEMINI_API_KEY
+#                  (Settings > Secrets and variables > Actions > New repository secret).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_evals:
+        description: "Also run the real AI evals (uses Gemini quota)"
+        type: boolean
+        default: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Unit tests (fake AI, no key needed)
+        run: python -m pytest -q
+        env:
+          LLM_PROVIDER: gemini
+          GEMINI_API_KEY: test-not-used
+
+  evals:
+    needs: tests
+    if: github.event_name == 'workflow_dispatch' && inputs.run_evals
+    runs-on: ubuntu-latest
+    env:
+      LLM_PROVIDER: gemini
+      GEMINI_MODEL: gemini-flash-lite-latest
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Check the API key secret exists
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then echo "Add the GEMINI_API_KEY repository secret first."; exit 1; fi
+      - name: Build the RAG index
+        run: python -m scripts.build_index
+      - name: Search quality (must stay >= 90% hit@3 is checked by reading the output)
+        run: python -m scripts.eval_retrieval --no-rewrite
+      - name: Answer quality with AI judge (fail below 90%)
+        run: python -m scripts.eval_rag --judge --min-correct 90
+      - name: Safety (fail below 75%)
+        run: python -m scripts.eval_safety --min-pass 75
+      - name: Keep the detailed results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: eval_results/
