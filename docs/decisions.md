@@ -185,6 +185,28 @@ In interviews, this is your "experience".
   ask approval for the refund). Agent eval stayed 10/10 after the change.
 - **Honest notes:** tested with one real photo and one synthetic voice clip; no labeled photo test set yet.
 
+## 014 - Step 8: fine-tune a small model (teacher -> student)
+- **Date:** 2026-11-29
+- **Data:** Gemini (teacher) wrote 384 labeled tickets: 16 per industry x category (24 groups), Indian-English
+  style, mixed priority/sentiment. Duplicates and any copy of the 24 exam tickets removed.
+  Balance: priority low 147 / medium 120 / high 69 / urgent 48; sentiment negative 185 / neutral 161 / positive 38.
+- **Split:** train 360, val 24 (per group), test = our 24 hand-written tickets (never trained on).
+- **Student:** Qwen2.5-1.5B-Instruct + LoRA (r=16, all attention + MLP projections), 3 epochs, lr 2e-4,
+  answer-only loss (prompt tokens masked with -100). Predicts labels only, no summary.
+- **Notebook:** `finetune/finetune_classifier.ipynb` for a free Colab T4: exam before -> train -> exam after -> save adapter.
+- **Not run yet:** the computer this was built on has no GPU. Code cells checked as valid Python only.
+- **Results (fill in after running in Colab):**
+
+  | | valid JSON | category | priority | needs_human | sec/ticket |
+  |---|---|---|---|---|---|
+  | Qwen 1.5B before | ? | ? | ? | ? | ? |
+  | Qwen 1.5B + LoRA | ? | ? | ? | ? | ? |
+  | Gemini flash-lite (Step 2) | 100% | 92% | 83% | 96% | ~3 s (network) |
+
+- **Why fine-tune at all?** A small local model is free per request, private (data stays on our server), and fast.
+  The question to answer with the numbers: is it accurate ENOUGH for routine tickets?
+- **Honest notes:** synthetic labels have some noise (e.g. "TV screen cracked" labeled high; our rule says medium).
+
 ---
 
 ## Template

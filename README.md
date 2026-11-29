@@ -95,7 +95,7 @@ opsmind/
 - [x] **Step 5** - Evals: AI judge, safety tests, GitHub Actions - see below
 - [x] **Step 6** - Agent: 12 tools, human approval for actions, MCP server - see below
 - [x] **Step 7** - Multimodal: photo check, voice input, read aloud - see below
-- [ ] **Step 8** - Fine-tune a small model
+- [x] **Step 8** - Fine-tune a small model: data + Colab notebook ready (training runs on a free Colab GPU) - see [finetune/](finetune/README.md)
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
 

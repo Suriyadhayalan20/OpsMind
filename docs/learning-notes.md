@@ -1665,4 +1665,57 @@ edit before sending. Output uses browser text-to-speech. Uploads are type- and s
 
 ---
 
+## C42. What is fine-tuning? What is LoRA?
+
+**Simple meaning:**
+- **Prompting** = giving instructions to a model that already knows a lot. 📋
+- **RAG** = giving it a book to read (facts). 📖
+- **Fine-tuning** = sending it to training school for ONE job (skill/format). 🎓
+
+**LoRA:** a 1.5B model has 1.5 billion numbers. Changing all of them needs a big GPU.
+LoRA freezes them and trains small "add-on" layers (~1% size) → fits a free Colab GPU, add-on file is a few MB. 🧩
+
+**My plan (teacher → student):**
+```
+Gemini (big teacher) writes 384 labeled tickets
+  → train Qwen2.5 1.5B (small student) with LoRA on 360 of them
+  → exam: our 24 hand-written tickets (never studied) - before vs after
+```
+
+**Train / val / test:**
+| | Like | Use |
+|---|---|---|
+| train (360) | study book | the model learns from it |
+| val (24) | practice test | watch for overfitting (memorising) |
+| test (24) | final exam | never seen - fair score |
+
+**Answer-only loss:** we mask the question part (label -100) so the model learns to WRITE the answer, not repeat the question.
+
+**🏆 Interview answer:**
+"I distilled the classifier: Gemini generated 384 labeled tickets, and I LoRA-fine-tuned Qwen2.5-1.5B with an
+answer-only loss, evaluated on a held-out hand-written set before and after. The goal is a cheap, private, local
+model for routine tickets, keeping the big model for hard cases."
+
+---
+
+## C43. When should I fine-tune vs use RAG vs just prompt?
+
+| Need | Best tool | My project |
+|---|---|---|
+| Facts that change (policies, prices) | **RAG** | company documents (Step 3) |
+| A fixed output format / one narrow skill, many times, cheaply | **Fine-tuning** | ticket labels (Step 8) |
+| Quick start, flexible tasks | **Prompting** | chat, agent |
+
+**Fine-tuning does NOT add new facts well** - if the leave policy changes, you'd retrain. With RAG you just edit a file.
+
+**Synthetic data warning:** my teacher-made data has some wrong labels ("TV screen cracked" = high, our rule says medium).
+A student copies the teacher's mistakes. Real labeled tickets are better.
+
+**🏆 Interview answer:**
+"RAG for knowledge, fine-tuning for behaviour. Policies change, so they live in RAG. Ticket labelling is a narrow,
+repeated task, so a small fine-tuned model can do it cheaply and privately - if the held-out eval shows it's accurate
+enough. I'd also watch for label noise from synthetic data."
+
+---
+
 *Keep adding new questions here as I learn!*
