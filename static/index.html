@@ -42,11 +42,13 @@
     <div id="chat"></div>
     <div id="samples"></div>
     <form id="form">
+      <button type="button" id="mic" title="Speak" style="padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);cursor:pointer;font-size:1.1rem">🎤</button>
       <input id="input" placeholder="Ask a question..." autocomplete="off" required>
       <button type="submit" id="send">Send</button>
     </form>
   </div>
 
+<script src="/static/media.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   let industries = [];
@@ -105,6 +107,7 @@
         $("chat").scrollTop = $("chat").scrollHeight;
       }
       history.push({ role: "assistant", content: answer || "(no answer)" });
+      addSpeakButton(bubble, answer);
       if (sources.length) {
         const src = document.createElement("div");
         src.className = "src";
@@ -128,6 +131,10 @@
     ask(q);
   };
   $("industry").onchange = showIndustry;
+  $("mic").onclick = () => Voice.toggle($("mic"), (text, err) => {
+    if (err) { addBubble("assistant", "🎤 " + err); return; }
+    $("input").value = text; $("input").focus();
+  });
 
   fetch("/api/industries").then(r => r.json()).then(list => {
     industries = list;

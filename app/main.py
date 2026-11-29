@@ -22,6 +22,7 @@ from app.tools import ToolContext
 from app.config import BASE_DIR, settings
 from app.industries import Industry, load_industries
 from app.llm import ChatModel, LLMError, create_chat_model
+from app.multimodal import MediaInput, PhotoAnalysis, analyze_photo, check_media
 from app.rag import Retriever, build_rag_prompt, create_embedder, rewrite_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -189,6 +190,7 @@ async def chat(
 class AgentRequest(BaseModel):
     industry_id: str
     messages: list[Message] = Field(min_length=1, max_length=50)
+    image: MediaInput | None = None  # Step 7: optional photo with the last message
 
     @field_validator("messages")
     @classmethod
@@ -233,12 +235,17 @@ async def agent(
     if industry is None:
         raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
     ctx = ToolContext(industry.id, retriever)
+    history = [m.model_dump() for m in req.messages]
+    photo = None
     try:
-        result = await run_agent(model, industry, [m.model_dump() for m in req.messages], ctx, settings.llm_provider)
+        if req.image:  # Step 7: describe the photo, add it as text so the agent (and its tools) can use it
+            photo = await analyze_photo(model, industry, _media(req.image, "image"), history[-1]["content"])
+            history[-1]["content"] += "\n\n[" + photo.as_text() + "]"
+        result = await run_agent(model, industry, history, ctx, settings.llm_provider)
     except (LLMError, anthropic.APIError, TypeError) as e:
         raise _agent_error(e) from None
-    log.info("agent industry=%s tools=%s pending=%s", industry.id, [s.tool for s in result.steps], bool(result.pending))
-    return _agent_response(result)
+    log.info("agent industry=%s tools=%s pending=%s photo=%s", industry.id, [s.tool for s in result.steps], bool(result.pending), bool(photo))
+    return {**_agent_response(result), "photo": photo.model_dump() if photo else None}
 
 
 @app.post("/api/agent/decide")
@@ -260,11 +267,58 @@ async def agent_decide(
     return _agent_response(result)
 
 
+# ---------- Step 7: photos and voice ----------
+
+def _media(media: MediaInput, kind: str) -> dict:
+    try:
+        return check_media(media, kind)  # type and size check
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+
+
+class PhotoRequest(BaseModel):
+    industry_id: str
+    image: MediaInput
+    text: str = Field(default="", max_length=2000)
+
+
+class TranscribeRequest(BaseModel):
+    audio: MediaInput
+
+
+@app.post("/api/photo", response_model=PhotoAnalysis)
+async def photo(
+    req: PhotoRequest,
+    industries: dict[str, Industry] = Depends(get_industries),
+    model: ChatModel = Depends(get_chat_model),
+) -> PhotoAnalysis:
+    industry = industries.get(req.industry_id)
+    if industry is None:
+        raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
+    image = _media(req.image, "image")
+    try:
+        return await analyze_photo(model, industry, image, req.text)
+    except (LLMError, anthropic.APIError, TypeError) as e:
+        raise _agent_error(e) from None
+
+
+@app.post("/api/transcribe")
+async def transcribe(req: TranscribeRequest, model: ChatModel = Depends(get_chat_model)) -> dict:
+    audio = _media(req.audio, "audio")
+    try:
+        text = await model.transcribe(audio["data"], audio["mime_type"])
+    except (LLMError, anthropic.APIError, TypeError) as e:
+        raise _agent_error(e) from None
+    log.info("transcribe chars=%d", len(text))
+    return {"text": text}
+
+
 # ---------- Step 2: ticket classifier ----------
 
 class ClassifyRequest(BaseModel):
     industry_id: str
     text: str = Field(min_length=3, max_length=5000)
+    image: MediaInput | None = None  # Step 7: optional photo (damage, bill...)
 
 
 @app.post("/api/classify", response_model=ClassifyResponse)
@@ -280,7 +334,12 @@ async def classify(
         raise HTTPException(status_code=400, detail=f"Industry '{industry.id}' has no ticket_categories")
 
     try:
-        response = await classify_ticket(model, industry, req.text, provider=settings.llm_provider)
+        text, photo = req.text, None
+        if req.image:  # Step 7: look at the photo first, then classify text + what was seen
+            photo = await analyze_photo(model, industry, _media(req.image, "image"), req.text)
+            text = req.text + "\n\n[" + photo.as_text() + "]"
+        response = await classify_ticket(model, industry, text, provider=settings.llm_provider)
+        response.photo = photo.model_dump() if photo else None
     # 502 = "the service behind me (the AI) failed", not our app.
     except LLMError as e:
         raise HTTPException(status_code=502, detail=e.user_message) from None

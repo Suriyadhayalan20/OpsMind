@@ -1621,4 +1621,48 @@ Write tools carry destructiveHint so clients ask for confirmation. I verified it
 
 ---
 
+## C40. What is multimodal (in my project)?
+
+**Simple meaning:** The AI understands more than text - photos 📷 and voice 🎤.
+
+**How my photo check works:**
+```
+customer photo + "my mixer arrived broken"
+  → AI fills a form: what's in it? damage? how bad? matches the story?
+  → added as text: "[Photo: a mixer with a cracked jar. Visible damage: cracked jar (moderate). Matches: yes]"
+  → classifier / agent use that text
+```
+**Why add it as TEXT?** Then every next step works - even a model that can't see images.
+
+**Real test:** I sent a blue wallpaper and said "my product is broken" → "does NOT match the story" 🕵️
+→ classifier: needs_human = true; agent: asks for a clearer photo instead of a refund.
+
+**🏆 Interview answer:**
+"I added image understanding with structured output: the vision model returns damage, severity, and whether the
+photo supports the customer's claim. I inject that as text into the ticket and agent context, so downstream steps
+stay model-agnostic. A mismatching photo routes to a human and blocks automatic refunds."
+
+---
+
+## C41. How does voice input work?
+
+**Simple meaning:** speak → text → normal chat. 🎤➡️📝
+1. The browser records your voice (`MediaRecorder`, in `static/media.js`)
+2. Sends it as base64 to `/api/transcribe`
+3. Gemini writes down what was said (speech-to-text)
+4. The text appears in the chat box - you can fix it before sending
+
+**Read aloud 🔊:** the browser's built-in voice (`speechSynthesis`) - free, no server.
+
+**Real test:** Windows text-to-speech made a WAV saying "Hello, how many casual leaves do I get in a year?" →
+transcribed exactly.
+
+**Safety:** only allowed audio/photo types, size limits (10 MB / 5 MB), base64 checked → else 422.
+
+**🏆 Interview answer:**
+"Voice is speech-to-text in front of the normal pipeline: the browser records, Gemini transcribes, and the user can
+edit before sending. Output uses browser text-to-speech. Uploads are type- and size-validated server-side."
+
+---
+
 *Keep adding new questions here as I learn!*

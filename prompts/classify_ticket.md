@@ -22,6 +22,7 @@ Anger, threats, or many "!" do NOT raise the priority by themselves. Use needs_h
 
 ## needs_human
 true if the customer mentions fraud, legal action, a safety risk, asks for a human, or is very angry.
+Also true if a [Photo: ...] note says the photo does NOT match the customer's story (possible wrong or fake photo).
 Otherwise false.
 
 ## summary

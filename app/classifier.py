@@ -43,6 +43,7 @@ class ClassifyResponse(BaseModel):
     provider: str
     attempts: int
     latency_ms: int
+    photo: dict | None = None  # Step 7: what the AI saw in the customer's photo
 
 
 class ClassificationError(Exception):

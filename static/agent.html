@@ -33,6 +33,7 @@
     .chip { border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:999px; padding:6px 12px; cursor:pointer; font-size:0.85rem; }
     form { display:flex; gap:8px; }
     input { flex:1; padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:1rem; min-width:0; }
+    .icon { display:flex; align-items:center; padding:0 12px; border:1px solid var(--border); border-radius:10px; background:var(--card); cursor:pointer; font-size:1.1rem; }
     button.send { padding:12px 18px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
     button:disabled { opacity:0.5; cursor:default; }
   </style>
@@ -47,14 +48,19 @@
     <p style="margin:0;color:var(--muted)">The agent can look things up and take actions with tools. Actions that change data wait for your approval.</p>
     <div id="chat"></div>
     <div id="samples"></div>
+    <div id="attached" style="display:none;color:var(--muted);font-size:0.85rem"></div>
     <form id="form">
+      <label class="icon" title="Attach a photo">📷<input type="file" id="photo" accept="image/jpeg,image/png,image/webp" hidden></label>
+      <button type="button" class="icon" id="mic" title="Speak">🎤</button>
       <input id="input" placeholder="Ask or request something..." autocomplete="off" required>
       <button type="submit" class="send" id="send">Send</button>
     </form>
   </div>
 
+<script src="/static/media.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
+  let photo = null;  // Step 7: attached photo {mime_type, data}
   const SAMPLES = {
     banking: ["What is my EMI for a 5 lakh loan at 10% for 5 years?", "Am I eligible for a personal loan? I'm 25, earn 30000 a month, 2 years in my job.", "I lost my card ending 4321, please block it."],
     ecommerce: ["Where is my order OD1001?", "My mixer from order OD1002 arrived broken. I want a refund.", "Is delivery free?"],
@@ -85,7 +91,9 @@
   function render(data) {
     showSteps(data.steps, shownSteps);
     shownSteps = data.steps.length;
+    if (data.photo) bubble("step", "📷 Photo check: " + data.photo.summary + " (damage: " + data.photo.damage_type + ", matches story: " + data.photo.matches_customer_story + ")");
     const b = bubble("msg bot", data.reply || "(no answer)");
+    addSpeakButton(b, data.reply || "");
     if (data.pending) {
       const box = document.createElement("div");
       box.className = "approve";
@@ -113,7 +121,10 @@
     shownSteps = 0;
     const thinking = bubble("msg bot", "Thinking...");
     try {
-      const data = await call("/api/agent", { industry_id: $("industry").value, messages: history });
+      const body = { industry_id: $("industry").value, messages: history };
+      if (photo) body.image = photo;
+      photo = null; $("attached").style.display = "none"; $("photo").value = "";
+      const data = await call("/api/agent", body);
       thinking.remove(); render(data);
     } catch (e) { thinking.textContent = "Error: " + e.message; history.pop(); }
     finally { $("send").disabled = false; }
@@ -139,6 +150,16 @@
 
   $("form").onsubmit = (e) => { e.preventDefault(); const q = $("input").value.trim(); if (!q) return; $("input").value = ""; ask(q); };
   $("industry").onchange = showSamples;
+  $("photo").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    photo = await fileToMedia(f);
+    $("attached").textContent = "📷 Photo attached: " + f.name + " (sent with your next message)";
+    $("attached").style.display = "block";
+  };
+  $("mic").onclick = () => Voice.toggle($("mic"), (text, err) => {
+    if (err) { bubble("msg bot", "🎤 " + err); return; }
+    $("input").value = text; $("input").focus();
+  });
   fetch("/api/industries").then(r => r.json()).then(list => {
     list.forEach(i => { const o = document.createElement("option"); o.value = i.id; o.textContent = i.icon + " " + i.name; $("industry").appendChild(o); });
     showSamples();

@@ -166,6 +166,25 @@ In interviews, this is your "experience".
 - **Honest notes:** 10 scenarios is small; some checks are simple text checks; Claude and Ollama tool formats are
   unit-tested with fake responses but not run live here (no Claude key, no Ollama model on this PC).
 
+## 013 - Step 7: photos and voice
+- **Date:** 2026-11-29
+- **Photo** (`app/multimodal.py`, `prompts/analyze_photo.md`): the AI fills a fixed form - what is in the photo,
+  document text, visible damage, severity, and **does it match the customer's story** (yes/no/unclear).
+  The result is added as TEXT to the ticket/agent message, so the classifier, the tools, and even text-only
+  models can use it. Used in `/api/photo`, `/api/classify` (optional image), `/api/agent` (optional image).
+- **Voice:** browser records (MediaRecorder) -> `/api/transcribe` -> Gemini writes down the speech -> chat box.
+  Claude/Ollama give a clear "use Gemini for voice" message. **Read aloud:** the browser's own speechSynthesis (free).
+- **Input safety:** only JPEG/PNG/WEBP photos (max 5 MB) and common audio types (max 10 MB), valid base64 checked.
+  Media sent as base64 in JSON, so no extra upload library.
+- **Live tests (Gemini flash-lite):**
+  - Windows text-to-speech said "Hello, how many casual leaves do I get in a year?" -> transcribed exactly.
+  - A blue Windows wallpaper sent as "my product arrived broken" -> "abstract blue wallpaper, no damage,
+    does NOT match the story". Useful against wrong or fake photos.
+- **Two rules added after testing:** (1) classifier sets needs_human=true when the photo doesn't match the story
+  (was false); (2) the agent doesn't start a refund/claim in that case - it asks for a clearer photo (it used to
+  ask approval for the refund). Agent eval stayed 10/10 after the change.
+- **Honest notes:** tested with one real photo and one synthetic voice clip; no labeled photo test set yet.
+
 ---
 
 ## Template

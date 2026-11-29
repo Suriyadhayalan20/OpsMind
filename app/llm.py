@@ -70,8 +70,13 @@ class ChatModel(Protocol):
         """Chat: yield the answer piece by piece."""
         ...
 
-    async def generate_json(self, system: str, user: str, schema: dict) -> str:
-        """Step 2: return ONE answer as JSON text that follows `schema` (structured output)."""
+    async def generate_json(self, system: str, user: str, schema: dict, media: list[dict] | None = None) -> str:
+        """Step 2: return ONE answer as JSON text that follows `schema` (structured output).
+        Step 7: `media` = optional photos/audio: [{"mime_type": "image/jpeg", "data": "<base64>"}]."""
+        ...
+
+    async def transcribe(self, audio_b64: str, mime_type: str) -> str:
+        """Step 7: speech to text."""
         ...
 
     async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
@@ -115,13 +120,21 @@ class ClaudeChatModel:
         elif final.stop_reason == "max_tokens":
             yield "\n\n[Answer was cut off because it was too long.]"
 
-    async def generate_json(self, system: str, user: str, schema: dict) -> str:
-        """Structured output: Claude is forced to reply with JSON that matches `schema`."""
+    async def generate_json(self, system: str, user: str, schema: dict, media: list[dict] | None = None) -> str:
+        """Structured output: Claude is forced to reply with JSON that matches `schema`. Can also see photos."""
+        content: Any = user
+        if media:
+            if any(not m["mime_type"].startswith("image/") for m in media):
+                raise LLMError("Claude can read photos but not audio here. Use Gemini for voice.")
+            content = [
+                *({"type": "image", "source": {"type": "base64", "media_type": m["mime_type"], "data": m["data"]}} for m in media),
+                {"type": "text", "text": user},
+            ]
         response = await self.client.beta.messages.create(
             model=self.settings.llm_model,
             max_tokens=self.settings.llm_max_tokens,
             system=system,
-            messages=[{"role": "user", "content": user}],
+            messages=[{"role": "user", "content": content}],
             output_config={
                 "effort": self.settings.llm_effort,
                 "format": {"type": "json_schema", "schema": schema},
@@ -132,6 +145,9 @@ class ClaudeChatModel:
         if response.stop_reason == "refusal":
             raise LLMError("The AI declined to classify this text.")
         return next((b.text for b in response.content if b.type == "text"), "")
+
+    async def transcribe(self, audio_b64: str, mime_type: str) -> str:
+        raise LLMError("Voice needs Gemini. Set LLM_PROVIDER=gemini (free key) to use the microphone.")
 
     async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
         """Claude tool use: the reply has "tool_use" blocks; we answer with "tool_result" blocks."""
@@ -251,8 +267,8 @@ class GeminiChatModel:
         elif finish_reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):
             yield "\n\nSorry, I can't help with that request."
 
-    async def generate_json(self, system: str, user: str, schema: dict) -> str:
-        """Structured output: Gemini replies with JSON that matches `schema` (no streaming)."""
+    async def generate_json(self, system: str, user: str, schema: dict, media: list[dict] | None = None) -> str:
+        """Structured output: Gemini replies with JSON that matches `schema` (no streaming). Can see photos and hear audio."""
         key = self.settings.gemini_api_key
         if not key:
             raise LLMError("No Gemini API key found. Add GEMINI_API_KEY to .env")
@@ -260,7 +276,10 @@ class GeminiChatModel:
         model = self.settings.gemini_model
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "contents": [{"role": "user", "parts": [
+                *({"inlineData": {"mimeType": m["mime_type"], "data": m["data"]}} for m in media or []),
+                {"text": user},
+            ]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": schema,
@@ -294,6 +313,21 @@ class GeminiChatModel:
             raise LLMError("Gemini declined to classify this text.")
         parts = candidates[0].get("content", {}).get("parts", [])
         return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+
+    async def transcribe(self, audio_b64: str, mime_type: str) -> str:
+        """Step 7: speech to text. Gemini listens to the audio and writes what was said."""
+        schema = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}
+        raw = await self.generate_json(
+            "You transcribe speech. Write exactly what the speaker says, in the language they speak. "
+            "Do not answer or add anything. If there is no clear speech, return an empty text.",
+            "Transcribe this audio.",
+            schema,
+            media=[{"mime_type": mime_type, "data": audio_b64}],
+        )
+        try:
+            return json.loads(raw)["text"].strip()
+        except (ValueError, KeyError, TypeError):
+            raise LLMError("Could not understand the audio. Please try again.") from None
 
     async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
         """Gemini function calling: the reply has "functionCall" parts; we answer with "functionResponse" parts."""
@@ -438,12 +472,18 @@ class OllamaChatModel:
         if done_reason == "length":
             yield "\n\n[Answer was cut off because it was too long.]"
 
-    async def generate_json(self, system: str, user: str, schema: dict) -> str:
-        """Structured output: Ollama's `format` field forces JSON that matches `schema`."""
+    async def generate_json(self, system: str, user: str, schema: dict, media: list[dict] | None = None) -> str:
+        """Structured output: Ollama's `format` field forces JSON that matches `schema`.
+        Photos only work with a vision model (e.g. OLLAMA_MODEL=llama3.2-vision)."""
         model = self.settings.ollama_model
+        user_msg: dict = {"role": "user", "content": user}
+        if media:
+            if any(not m["mime_type"].startswith("image/") for m in media):
+                raise LLMError("Ollama can't hear audio here. Use Gemini for voice.")
+            user_msg["images"] = [m["data"] for m in media]
         body = {
             "model": model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, user_msg],
             "format": schema,
             "stream": False,
             "options": {"temperature": 0},  # same input -> (almost) same output
@@ -465,6 +505,9 @@ class OllamaChatModel:
         if response.status_code != 200:
             raise LLMError(f"Ollama returned an error ({response.status_code}).")
         return response.json().get("message", {}).get("content", "")
+
+    async def transcribe(self, audio_b64: str, mime_type: str) -> str:
+        raise LLMError("Voice needs Gemini. Set LLM_PROVIDER=gemini (free key) to use the microphone.")
 
     async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
         """Ollama tool calling (OpenAI-like). Small local models are weaker at choosing tools."""

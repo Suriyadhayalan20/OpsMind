@@ -94,10 +94,22 @@ opsmind/
 - [x] **Step 4** - Better search: harder test, hybrid search + follow-up rewriting, decided by numbers - see below
 - [x] **Step 5** - Evals: AI judge, safety tests, GitHub Actions - see below
 - [x] **Step 6** - Agent: 12 tools, human approval for actions, MCP server - see below
-- [ ] **Step 7** - Multimodal: photos and voice
+- [x] **Step 7** - Multimodal: photo check, voice input, read aloud - see below
 - [ ] **Step 8** - Fine-tune a small model
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 📷 Step 7 - Photos and voice
+
+- **📷 Photo:** attach a photo on the Agent or Classifier page. The AI checks what's in it, visible damage,
+  and whether it **matches the customer's story** - then the agent/classifier uses that.
+- **🎤 Voice:** click the mic on the Chat or Agent page, speak, click again - your words appear in the box.
+- **🔊 Read aloud:** click 🔊 next to any answer.
+
+Real test: a wallpaper sent as "my product arrived broken" → *"does NOT match the story"* → ticket marked
+*needs a human*, and the agent asks for a clearer photo instead of starting a refund.
 
 ---
 
