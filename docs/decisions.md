@@ -143,6 +143,29 @@ In interviews, this is your "experience".
   they fail the run if answers < 90% or safety < 75%.
 - **Honest notes:** the same model answers and judges (self-grading bias); 16 + 8 questions is small.
 
+## 012 - Step 6: agent with tools, human approval, and an MCP server
+- **Date:** 2026-11-29
+- **Tools** (`app/tools.py`): 12 Python functions with a description + JSON schema: search_documents,
+  calculate_emi, check_loan_eligibility, block_card, track_order, create_refund_request, get_leave_balance,
+  apply_leave, get_claim_status, create_claim, create_ticket, get_ticket_status. Data: a small SQLite file
+  with sample orders, claims, leave balances, cards (`app/store.py`, created on first use).
+- **Which tools per industry:** the `tools:` list in each industry YAML (all-in-one design - no code per industry).
+- **Agent loop** (`app/agent.py`): AI turn -> run READ tools automatically -> results back -> repeat, max 6 turns.
+  WRITE tools (`needs_approval=True`) stop the loop and wait for a human Approve/Reject (`/api/agent/decide`).
+  Unknown tools are refused; inputs are checked (required fields, enums) before running.
+- **Providers:** one neutral message format, converted per provider: Claude (tool_use/tool_result), Gemini
+  (functionCall/functionResponse), Ollama (tool_calls). The provider's own reply is replayed unchanged next turn
+  (keeps Claude thinking blocks and Gemini thought signatures valid). Tested live: Gemini only.
+- **Paused agents** are kept in memory for 15 minutes (fine for one server; a real app would use Redis/DB).
+- **MCP server** (`app/mcp_server.py`, MCP Python SDK 2.3): exposes the same 12 tools; write tools are marked
+  destructiveHint so MCP apps ask the user first. Tested end-to-end with a real MCP client (`scripts/try_mcp.py`).
+  Note: MCP SDK v2 renamed FastMCP and changed the server API - I checked the installed API instead of guessing.
+- **Agent eval** (`scripts/eval_agent.py`, 10 scenarios, Gemini flash-lite): right tool 100%, task success 100%,
+  avg 2.3 s. Includes "Please block my card" with no number: it asked for the last 4 digits instead of guessing.
+  The EMI tool fixed the Step 1 maths mistake: Rs 10,624 exactly.
+- **Honest notes:** 10 scenarios is small; some checks are simple text checks; Claude and Ollama tool formats are
+  unit-tested with fake responses but not run live here (no Claude key, no Ollama model on this PC).
+
 ---
 
 ## Template

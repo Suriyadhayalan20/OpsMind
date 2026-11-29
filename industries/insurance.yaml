@@ -12,10 +12,12 @@ sample_questions:
   - How do I make a car insurance claim?
   - What documents do I need for a claim?
   - What is a deductible?
-tools:            # built in Step 6
-  - create_claim
+tools:            # Step 6: tools the agent can use (defined in app/tools.py)
+  - search_documents
   - get_claim_status
-  - check_damage_photo
+  - create_claim
+  - create_ticket
+  - get_ticket_status
 
 # ---- Step 2: ticket classifier ----
 ticket_categories:

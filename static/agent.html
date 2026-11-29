@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpsMind Agent</title>
+  <style>
+    :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --accent:#2f6fed; --user:#2f6fed; --bot:#eef1f6;
+            --border:#e3e6eb; --ok:#188038; --warn:#b06000; --bad:#d93025; --tool:#f3f0ff; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#12151b; --card:#1b1f27; --text:#e7e9ee; --muted:#9aa3b2; --accent:#5b8cff; --user:#3b6fe0; --bot:#252a34;
+              --border:#2c323d; --ok:#5fd38a; --warn:#ffb347; --bad:#ff6b5e; --tool:#2a2540; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 16px; height: 100vh; display:flex; flex-direction:column; gap:12px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    h1 { font-size: 1.3rem; margin:0; }
+    a { color: var(--accent); }
+    select { padding:8px 10px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); }
+    #chat { flex:1; overflow-y:auto; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px;
+            display:flex; flex-direction:column; gap:10px; }
+    .msg { max-width: 88%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.45; }
+    .user { align-self:flex-end; background:var(--user); color:#fff; }
+    .bot { align-self:flex-start; background:var(--bot); }
+    .step { align-self:flex-start; background:var(--tool); border:1px dashed var(--border); border-radius:10px; padding:8px 12px;
+            font-family: ui-monospace, Consolas, monospace; font-size:0.8rem; max-width:88%; overflow-wrap:anywhere; }
+    .done { color:var(--ok); } .waiting_for_approval { color:var(--warn); } .rejected, .error { color:var(--bad); } .approved { color:var(--ok); }
+    .approve { display:flex; gap:8px; margin-top:8px; }
+    .approve button { padding:8px 14px; border:0; border-radius:8px; font-weight:600; cursor:pointer; color:#fff; }
+    .yes { background:var(--ok); } .no { background:var(--bad); }
+    #samples { display:flex; gap:8px; flex-wrap:wrap; }
+    .chip { border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:999px; padding:6px 12px; cursor:pointer; font-size:0.85rem; }
+    form { display:flex; gap:8px; }
+    input { flex:1; padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:1rem; min-width:0; }
+    button.send { padding:12px 18px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:0.5; cursor:default; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🤖 OpsMind Agent</h1>
+      <a href="/">← Chat</a>
+      <select id="industry" aria-label="Choose industry"></select>
+    </header>
+    <p style="margin:0;color:var(--muted)">The agent can look things up and take actions with tools. Actions that change data wait for your approval.</p>
+    <div id="chat"></div>
+    <div id="samples"></div>
+    <form id="form">
+      <input id="input" placeholder="Ask or request something..." autocomplete="off" required>
+      <button type="submit" class="send" id="send">Send</button>
+    </form>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const SAMPLES = {
+    banking: ["What is my EMI for a 5 lakh loan at 10% for 5 years?", "Am I eligible for a personal loan? I'm 25, earn 30000 a month, 2 years in my job.", "I lost my card ending 4321, please block it."],
+    ecommerce: ["Where is my order OD1001?", "My mixer from order OD1002 arrived broken. I want a refund.", "Is delivery free?"],
+    hr: ["What's my leave balance? Employee ID E101.", "Apply 2 days casual leave from 2026-12-10 for E101.", "What is the hotel limit in metro cities?"],
+    insurance: ["What is the status of claim CL5001?", "How does the No Claim Bonus work?", "Register a claim for policy MOT-778812: my car was hit in a parking lot."],
+  };
+  let history = [];
+
+  function bubble(cls, text) {
+    const d = document.createElement("div");
+    d.className = cls; d.textContent = text;
+    $("chat").appendChild(d); $("chat").scrollTop = $("chat").scrollHeight;
+    return d;
+  }
+
+  function showSteps(steps, from) {
+    steps.slice(from).forEach(s => {
+      const d = bubble("step", "");
+      const icon = { done: "✅", approved: "✅", waiting_for_approval: "⏸️", rejected: "🚫", error: "⚠️" }[s.status] || "•";
+      d.innerHTML = `🔧 <b></b> <span class="${s.status}"></span><br><span class="r"></span>`;
+      d.querySelector("b").textContent = `${s.tool}(${JSON.stringify(s.args)})`;
+      d.querySelector("span").textContent = `${icon} ${s.status.replaceAll("_", " ")}`;
+      d.querySelector(".r").textContent = s.result ? "→ " + JSON.stringify(s.result).slice(0, 300) : "";
+    });
+  }
+
+  let shownSteps = 0;
+  function render(data) {
+    showSteps(data.steps, shownSteps);
+    shownSteps = data.steps.length;
+    const b = bubble("msg bot", data.reply || "(no answer)");
+    if (data.pending) {
+      const box = document.createElement("div");
+      box.className = "approve";
+      const yes = document.createElement("button"); yes.className = "yes"; yes.textContent = "✔ Approve";
+      const no = document.createElement("button"); no.className = "no"; no.textContent = "✖ Reject";
+      yes.onclick = () => decideAction(data.pending.id, true, box);
+      no.onclick = () => decideAction(data.pending.id, false, box);
+      box.append(yes, no); b.appendChild(box);
+    } else {
+      history.push({ role: "assistant", content: data.reply || "(no answer)" });
+    }
+  }
+
+  async function call(url, body) {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Bad request");
+    return data;
+  }
+
+  async function ask(text) {
+    $("send").disabled = true;
+    bubble("msg user", text);
+    history.push({ role: "user", content: text });
+    shownSteps = 0;
+    const thinking = bubble("msg bot", "Thinking...");
+    try {
+      const data = await call("/api/agent", { industry_id: $("industry").value, messages: history });
+      thinking.remove(); render(data);
+    } catch (e) { thinking.textContent = "Error: " + e.message; history.pop(); }
+    finally { $("send").disabled = false; }
+  }
+
+  async function decideAction(id, approve, box) {
+    box.querySelectorAll("button").forEach(b => b.disabled = true);
+    box.append(approve ? " Approved." : " Rejected.");
+    const thinking = bubble("msg bot", "Working...");
+    try {
+      const data = await call("/api/agent/decide", { pending_id: id, approve });
+      thinking.remove(); render(data);
+    } catch (e) { thinking.textContent = "Error: " + e.message; }
+  }
+
+  function showSamples() {
+    $("samples").innerHTML = ""; history = []; $("chat").innerHTML = "";
+    (SAMPLES[$("industry").value] || []).forEach(q => {
+      const b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = q;
+      b.onclick = () => ask(q); $("samples").appendChild(b);
+    });
+  }
+
+  $("form").onsubmit = (e) => { e.preventDefault(); const q = $("input").value.trim(); if (!q) return; $("input").value = ""; ask(q); };
+  $("industry").onchange = showSamples;
+  fetch("/api/industries").then(r => r.json()).then(list => {
+    list.forEach(i => { const o = document.createElement("option"); o.value = i.id; o.textContent = i.icon + " " + i.name; $("industry").appendChild(o); });
+    showSamples();
+  });
+</script>
+</body>
+</html>

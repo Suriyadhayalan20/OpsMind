@@ -16,13 +16,43 @@ Later steps add more here:
 
 import asyncio
 import json
+import uuid
 from collections.abc import AsyncIterator
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 import anthropic
 import httpx
 
 from app.config import Settings
+
+
+# ---------------------------------------------------------------- Step 6: tool calling types
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    args: dict
+
+
+@dataclass
+class AgentReply:
+    """One AI turn in the agent loop: some text and/or tool calls it wants us to run."""
+
+    text: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    raw: Any = None  # the provider's own message, replayed as-is next turn (keeps hidden thinking data intact)
+
+
+# Our own neutral message format inside the agent loop:
+#   {"role": "user", "content": "..."}
+#   {"role": "assistant", "content": "...", "tool_calls": [{"id", "name", "args"}], "raw": ..., "provider": "gemini"}
+#   {"role": "tool", "tool_call_id": "...", "name": "...", "content": {...}}
+# Each provider class converts this to its own API format.
+
+
+def new_call_id() -> str:
+    return "call_" + uuid.uuid4().hex[:12]
 
 
 class LLMError(Exception):
@@ -42,6 +72,10 @@ class ChatModel(Protocol):
 
     async def generate_json(self, system: str, user: str, schema: dict) -> str:
         """Step 2: return ONE answer as JSON text that follows `schema` (structured output)."""
+        ...
+
+    async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
+        """Step 6: one turn of the agent loop. `tools` = [{"name", "description", "parameters"}]."""
         ...
 
 
@@ -98,6 +132,45 @@ class ClaudeChatModel:
         if response.stop_reason == "refusal":
             raise LLMError("The AI declined to classify this text.")
         return next((b.text for b in response.content if b.type == "text"), "")
+
+    async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
+        """Claude tool use: the reply has "tool_use" blocks; we answer with "tool_result" blocks."""
+        api_messages: list[dict] = []
+        results: list[dict] = []
+        for m in messages:
+            if m["role"] == "tool":
+                results.append({"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": json.dumps(m["content"])})
+                continue
+            if results:  # all tool results for one turn go back in ONE user message
+                api_messages.append({"role": "user", "content": results})
+                results = []
+            if m["role"] == "user":
+                api_messages.append({"role": "user", "content": m["content"]})
+            elif m.get("provider") == "claude" and m.get("raw"):
+                api_messages.append({"role": "assistant", "content": m["raw"]})  # replay unchanged (thinking blocks!)
+            else:
+                blocks = [{"type": "text", "text": m["content"]}] if m.get("content") else []
+                blocks += [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["args"]} for c in m.get("tool_calls", [])]
+                api_messages.append({"role": "assistant", "content": blocks})
+        if results:
+            api_messages.append({"role": "user", "content": results})
+
+        response = await self.client.beta.messages.create(
+            model=self.settings.llm_model,
+            max_tokens=self.settings.llm_max_tokens,
+            system=system,
+            messages=api_messages,
+            tools=[{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools],
+            output_config={"effort": self.settings.llm_effort},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
+        if response.stop_reason == "refusal":
+            raise LLMError("The AI declined this request.")
+        raw = [b.model_dump(exclude_none=True) for b in response.content if b.type != "fallback"]
+        text = "".join(b.text for b in response.content if b.type == "text")
+        calls = [ToolCall(b.id, b.name, dict(b.input)) for b in response.content if b.type == "tool_use"]
+        return AgentReply(text, calls, raw)
 
 
 # ---------------------------------------------------------------- Gemini (Google, free plan)
@@ -222,6 +295,72 @@ class GeminiChatModel:
         parts = candidates[0].get("content", {}).get("parts", [])
         return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
+    async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
+        """Gemini function calling: the reply has "functionCall" parts; we answer with "functionResponse" parts."""
+        key = self.settings.gemini_api_key
+        if not key:
+            raise LLMError("No Gemini API key found. Add GEMINI_API_KEY to .env")
+        contents: list[dict] = []
+        results: list[dict] = []
+        for m in messages:
+            if m["role"] == "tool":
+                resp = {"name": m["name"], "response": {"result": m["content"]}}
+                if not m["tool_call_id"].startswith("call_"):  # Gemini gave this call an id -> send it back
+                    resp["id"] = m["tool_call_id"]
+                results.append({"functionResponse": resp})
+                continue
+            if results:
+                contents.append({"role": "user", "parts": results})
+                results = []
+            if m["role"] == "user":
+                contents.append({"role": "user", "parts": [{"text": m["content"]}]})
+            elif m.get("provider") == "gemini" and m.get("raw"):
+                contents.append({"role": "model", "parts": m["raw"]})  # replay unchanged (keeps thought signatures)
+            else:
+                parts = [{"text": m["content"]}] if m.get("content") else []
+                parts += [{"functionCall": {"name": c["name"], "args": c["args"]}} for c in m.get("tool_calls", [])]
+                contents.append({"role": "model", "parts": parts})
+        if results:
+            contents.append({"role": "user", "parts": results})
+
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": [
+                {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]} for t in tools
+            ]}],
+            "generationConfig": {"temperature": 0},
+        }
+        model = self.settings.gemini_model
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url, timeout=httpx.Timeout(120.0, connect=10.0), transport=self.transport
+            ) as client:
+                for wait in [2, 5, None]:
+                    response = await client.post(
+                        f"/v1beta/models/{model}:generateContent", json=body, headers={"x-goog-api-key": key}
+                    )
+                    if response.status_code not in (429, 503) or wait is None:
+                        break
+                    await asyncio.sleep(wait * self.retry_wait_scale)
+        except httpx.ConnectError:
+            raise LLMError("Could not reach Gemini. Check your internet.") from None
+        except httpx.TimeoutException:
+            raise LLMError("Gemini took too long to answer. Please try again.") from None
+        if response.status_code != 200:
+            raise LLMError(self._error_message(response, model))
+
+        candidates = response.json().get("candidates") or []
+        if not candidates:
+            raise LLMError("Gemini declined this request.")
+        parts = candidates[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        calls = [
+            ToolCall(p["functionCall"].get("id") or new_call_id(), p["functionCall"]["name"], p["functionCall"].get("args", {}))
+            for p in parts if "functionCall" in p
+        ]
+        return AgentReply(text, calls, parts)
+
     @staticmethod
     def _error_message(response: httpx.Response, model: str) -> str:
         """Turn Gemini's error into a simple message for the user."""
@@ -326,6 +465,40 @@ class OllamaChatModel:
         if response.status_code != 200:
             raise LLMError(f"Ollama returned an error ({response.status_code}).")
         return response.json().get("message", {}).get("content", "")
+
+    async def agent_turn(self, system: str, messages: list[dict], tools: list[dict]) -> AgentReply:
+        """Ollama tool calling (OpenAI-like). Small local models are weaker at choosing tools."""
+        api_messages = [{"role": "system", "content": system}]
+        for m in messages:
+            if m["role"] == "tool":
+                api_messages.append({"role": "tool", "tool_name": m["name"], "content": json.dumps(m["content"])})
+            elif m["role"] == "user":
+                api_messages.append({"role": "user", "content": m["content"]})
+            else:
+                api_messages.append({
+                    "role": "assistant",
+                    "content": m.get("content", ""),
+                    "tool_calls": [{"function": {"name": c["name"], "arguments": c["args"]}} for c in m.get("tool_calls", [])],
+                })
+        body = {
+            "model": self.settings.ollama_model,
+            "messages": api_messages,
+            "tools": [{"type": "function", "function": t} for t in tools],
+            "stream": False,
+            "options": {"temperature": 0},
+        }
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.settings.ollama_url, timeout=httpx.Timeout(300.0, connect=5.0), transport=self.transport
+            ) as client:
+                response = await client.post("/api/chat", json=body)
+        except httpx.ConnectError:
+            raise LLMError("Ollama is not running. Open the Ollama app, or run:  ollama serve") from None
+        if response.status_code != 200:
+            raise LLMError(f"Ollama returned an error ({response.status_code}).")
+        msg = response.json().get("message", {})
+        calls = [ToolCall(new_call_id(), c["function"]["name"], c["function"].get("arguments") or {}) for c in msg.get("tool_calls") or []]
+        return AgentReply(msg.get("content", ""), calls, None)
 
 
 # ---------------------------------------------------------------- pick one

@@ -16,7 +16,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from app.agent import AgentResult, decide, run_agent
 from app.classifier import ClassificationError, ClassifyResponse, classify_ticket
+from app.tools import ToolContext
 from app.config import BASE_DIR, settings
 from app.industries import Industry, load_industries
 from app.llm import ChatModel, LLMError, create_chat_model
@@ -82,6 +84,11 @@ class ChatRequest(BaseModel):
 @app.get("/")
 def home() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/agent")
+def agent_page() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "agent.html")
 
 
 @app.get("/classify")
@@ -175,6 +182,82 @@ async def chat(
     # (Headers must be plain ASCII - json.dumps escapes anything else.)
     headers = {"X-Sources": json.dumps(sources), "X-Search-Query": json.dumps(search_query)}
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8", headers=headers)
+
+
+# ---------- Step 6: agent with tools ----------
+
+class AgentRequest(BaseModel):
+    industry_id: str
+    messages: list[Message] = Field(min_length=1, max_length=50)
+
+    @field_validator("messages")
+    @classmethod
+    def last_is_user(cls, v: list[Message]) -> list[Message]:
+        if v[-1].role != "user":
+            raise ValueError("The last message must be from the user")
+        return v
+
+
+class DecideRequest(BaseModel):
+    pending_id: str
+    approve: bool
+
+
+def _agent_response(result: AgentResult) -> dict:
+    return {
+        "reply": result.reply,
+        "steps": [{"tool": s.tool, "args": s.args, "result": s.result, "status": s.status} for s in result.steps],
+        "pending": (
+            {"id": result.pending.id, "tool": result.pending.queue[0].name, "args": result.pending.queue[0].args}
+            if result.pending else None
+        ),
+    }
+
+
+def _agent_error(e: Exception) -> HTTPException:
+    if isinstance(e, LLMError):
+        return HTTPException(status_code=502, detail=e.user_message)
+    if isinstance(e, anthropic.APIError):
+        return HTTPException(status_code=502, detail="AI service returned an error. Please try again.")
+    return HTTPException(status_code=502, detail="No API key found. Add it to .env")
+
+
+@app.post("/api/agent")
+async def agent(
+    req: AgentRequest,
+    industries: dict[str, Industry] = Depends(get_industries),
+    model: ChatModel = Depends(get_chat_model),
+    retriever: Retriever | None = Depends(get_retriever),
+) -> dict:
+    industry = industries.get(req.industry_id)
+    if industry is None:
+        raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
+    ctx = ToolContext(industry.id, retriever)
+    try:
+        result = await run_agent(model, industry, [m.model_dump() for m in req.messages], ctx, settings.llm_provider)
+    except (LLMError, anthropic.APIError, TypeError) as e:
+        raise _agent_error(e) from None
+    log.info("agent industry=%s tools=%s pending=%s", industry.id, [s.tool for s in result.steps], bool(result.pending))
+    return _agent_response(result)
+
+
+@app.post("/api/agent/decide")
+async def agent_decide(
+    req: DecideRequest,
+    industries: dict[str, Industry] = Depends(get_industries),
+    model: ChatModel = Depends(get_chat_model),
+    retriever: Retriever | None = Depends(get_retriever),
+) -> dict:
+    try:
+        result = await decide(
+            model, industries, req.pending_id, req.approve, lambda ind: ToolContext(ind, retriever), settings.llm_provider
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e).strip("'\"")) from None
+    except (LLMError, anthropic.APIError, TypeError) as e:
+        raise _agent_error(e) from None
+    log.info("agent decision approve=%s tools=%s", req.approve, [s.tool for s in result.steps])
+    return _agent_response(result)
 
 
 # ---------- Step 2: ticket classifier ----------

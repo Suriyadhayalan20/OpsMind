@@ -1538,4 +1538,87 @@ judged answer accuracy drops below 90% or safety below 75% - so prompt changes c
 
 ---
 
+## C36. What is an AI agent? (the agent loop)
+
+**Simple meaning:** Chat = AI only TALKS. Agent = AI decides what to DO, uses tools, and repeats until done. 🤖🔧
+
+```
+"My mixer from OD1002 arrived broken, I want a refund"
+ → AI: search_documents("return policy broken product")   (read → runs automatically)
+ → AI: create_refund_request(OD1002, "arrived broken")    (write → ⏸️ waits for a human)
+ → human clicks Approve → tool runs → RF-1
+ → AI: "Refund request RF-1 created. Pickup in 2 days."
+```
+**Code:** `app/agent.py` - loop of max 6 AI turns.
+
+**My real result:** 10 scenarios, right tool 100%, task success 100%.
+
+**🏆 Interview answer:**
+"My agent is an LLM in a loop: each turn it can call tools; read-only tools run automatically and their results go
+back to the model; write tools pause for human approval. It has a step limit, an allow-list of tools per industry,
+and input validation. On 10 scenarios it picked the right tool every time."
+
+---
+
+## C37. What is tool calling (function calling)?
+
+**Simple meaning:** I describe my Python functions to the AI (name + what it does + input form).
+The AI replies "please call track_order with order_id=OD1001". MY code runs it and sends back the result. 📋
+
+The AI never runs code itself - it only fills the tool's input form (that's structured output again, Step 2!).
+
+**Each provider says it differently:**
+| Provider | AI asks with | We answer with |
+|---|---|---|
+| Claude | `tool_use` block | `tool_result` block |
+| Gemini | `functionCall` part | `functionResponse` part |
+| Ollama | `tool_calls` | `role: tool` message |
+My code keeps ONE neutral format and converts (`agent_turn()` in `app/llm.py`).
+
+**Why tools?** AI is bad at maths and doesn't know live data. `calculate_emi` gives Rs 10,624 exactly - fixing the
+Step 1 mistake.
+
+**🏆 Interview answer:**
+"Tools are functions with JSON-schema inputs. The model emits a structured call, my code validates and executes it,
+and returns the result. I abstract Claude, Gemini and Ollama tool formats behind one message format, and replay each
+provider's raw message so hidden reasoning data stays valid."
+
+---
+
+## C38. What is human-in-the-loop? Why approval?
+
+**Simple meaning:** For actions that change something (block a card, refund, apply leave), a HUMAN must click
+Approve first. ✋ The AI can be wrong or tricked (prompt injection) - approval is the safety brake.
+
+| Tool type | Example | Runs |
+|---|---|---|
+| READ | track_order, calculate_emi, search_documents | automatically |
+| WRITE | block_card, create_refund_request, apply_leave | only after Approve |
+
+If rejected, the AI is told "a human rejected this - don't retry".
+
+**🏆 Interview answer:**
+"Write tools are flagged needs_approval. The agent pauses, stores its state, and the UI shows Approve/Reject.
+Only then does my code execute it. This limits damage from model mistakes or prompt injection."
+
+---
+
+## C39. What is MCP (in my project)?
+
+**Simple meaning:** MCP = a standard plug for AI tools, like USB. 🔌 I wrote my tools ONCE; now any MCP app
+(Claude Desktop, Claude Code, IDEs) can use them, without new code for each app.
+
+**My files:** `app/mcp_server.py` (the server), `scripts/try_mcp.py` (a test client).
+**Real test:** the client started the server, saw 12 tools (5 marked ⚠️ "changes data"), and called
+`calculate_emi` → Rs 10,624, `track_order` → shipped.
+
+**Lesson:** the MCP Python SDK v2 changed its API (FastMCP renamed). I checked the installed version instead of
+copying old examples.
+
+**🏆 Interview answer:**
+"I expose my agent's tools through an MCP server, so the same functions work in my app and in any MCP client.
+Write tools carry destructiveHint so clients ask for confirmation. I verified it end-to-end with a stdio MCP client."
+
+---
+
 *Keep adding new questions here as I learn!*

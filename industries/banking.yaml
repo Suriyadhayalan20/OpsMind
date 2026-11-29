@@ -12,10 +12,13 @@ sample_questions:
   - How do I open a savings account?
   - What documents do I need for a personal loan?
   - How is EMI calculated?
-tools:            # built in Step 6
-  - check_loan_eligibility
+tools:            # Step 6: tools the agent can use (defined in app/tools.py)
+  - search_documents
   - calculate_emi
+  - check_loan_eligibility
   - block_card
+  - create_ticket
+  - get_ticket_status
 
 # ---- Step 2: ticket classifier ----
 ticket_categories:

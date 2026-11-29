@@ -93,11 +93,31 @@ opsmind/
 - [x] **Step 3** - RAG: AI reads company files and shows the source - see below
 - [x] **Step 4** - Better search: harder test, hybrid search + follow-up rewriting, decided by numbers - see below
 - [x] **Step 5** - Evals: AI judge, safety tests, GitHub Actions - see below
-- [ ] **Step 6** - Agent: tools (create ticket, check status) + MCP
+- [x] **Step 6** - Agent: 12 tools, human approval for actions, MCP server - see below
 - [ ] **Step 7** - Multimodal: photos and voice
 - [ ] **Step 8** - Fine-tune a small model
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 🤖 Step 6 - Agent: tools, human approval, MCP
+
+Open **http://localhost:8000/agent** and try: *"What is my EMI for a 5 lakh loan at 10% for 5 years?"*,
+*"Where is my order OD1001?"*, *"I lost my card ending 4321, please block it."* (you'll get Approve / Reject buttons).
+
+```
+user → AI → wants a tool? ── no ──→ answer
+              │ yes
+   READ tool (lookup / calculate) → run → result back to AI → loop
+   WRITE tool (block card, refund) → ⏸️ human Approve/Reject → run or skip → result back to AI → loop
+```
+
+| | |
+|---|---|
+| Tools | 12 (`app/tools.py`), chosen per industry in the YAML `tools:` list |
+| Agent eval (`python -m scripts.eval_agent`) | right tool **100%**, task success **100%** (10 scenarios) |
+| MCP server | `python -m app.mcp_server` - the same tools for any MCP app; try it: `python -m scripts.try_mcp` |
 
 ---
 
