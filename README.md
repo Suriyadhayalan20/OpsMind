@@ -1,105 +1,143 @@
 # 🧠 OpsMind - Multi-Industry Multimodal Agentic AI Platform
 
-One AI platform for many industries. A company adds its files, and people ask
-questions by typing, talking, or sending a photo. The AI answers from the files
-(showing the source) and can do work like creating a ticket.
+[![CI](https://github.com/Suriyadhayalan20/OpsMind/actions/workflows/ci.yml/badge.svg)](https://github.com/Suriyadhayalan20/OpsMind/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13-blue)
+![Tests](https://img.shields.io/badge/tests-119%20passing-brightgreen)
+![LLMs](https://img.shields.io/badge/LLMs-Claude%20%7C%20Gemini%20%7C%20Ollama-purple)
 
-**Industries now:** 🛡️ Insurance · 🛒 E-commerce · 👔 HR
-**Add a new industry:** add one YAML file in `industries/`. No code change.
+**One AI platform for many industries** (banking, e-commerce, HR, insurance). Customers and employees ask by
+**typing, speaking, or sending a photo**. OpsMind answers from the company's own documents **with sources**,
+sorts tickets, and **takes actions with tools** (EMI, order tracking, block card, refunds, leave) - risky actions
+wait for **human approval**. Every change is **measured** with evals, and every AI call is tracked for cost and speed.
+
+**New industry = one YAML file.** No code change.
 
 ---
 
-## ▶️ How to run (Windows)
+## ✨ What it does
+
+| Page | What you can do |
+|---|---|
+| **/** Chat | Ask about company policies → answer from documents + `📄 sources`; 🎤 voice input, 🔊 read aloud |
+| **/agent** Agent | "EMI for 5 lakh at 10%?", "Where is order OD1001?", "Block my card ending 4321" → tools + Approve/Reject |
+| **/classify** Classifier | Paste a ticket (+ optional photo) → category, priority, sentiment, needs-human, summary |
+| **/metrics** Metrics | AI calls, tokens, cost, p50/p95 latency, errors, privacy events |
+| **/docs** API | Auto-generated FastAPI docs - try every endpoint |
+
+## 📊 Results at a glance (measured, not guessed)
+
+| What | Before | After | How it was measured |
+|---|---|---|---|
+| Correct company facts (RAG) | **19%** without documents (invented FD rates, "$50 free delivery") | **100%**, judge: 0% made-up facts | 16 questions, AI judge with answer key |
+| Says "I don't know" when the answer isn't in the files | 0 / 4 | **4 / 4** | same set |
+| Ticket priority accuracy | 62% (prompt v1: "angry = urgent") | **83%** (prompt v2: "impact, not anger") | 24 labeled tickets |
+| Ticket category accuracy | 83% | **92%** | same |
+| Search: right chunk in top 3 | - | **100%** (59 chunks, 32 questions incl. paraphrases, codes, follow-ups) | hit@1 / hit@3 / MRR |
+| Agent: right tool / task success | - | **100% / 100%** | 10 scenarios incl. approval flows |
+| Safety (injection, private data, OTP, false facts, over-refusal) | 7 / 8 | **8 / 8** | AI judge vs expected behavior |
+
+All numbers: Gemini flash-lite (free plan). Small, hand-made test sets - see [docs/decisions.md](docs/decisions.md) for details and limits.
+
+## 🏗️ How it works
+
+```mermaid
+flowchart LR
+    U["👤 User<br/>text · photo · voice"] --> W["Web pages"]
+    W --> API["FastAPI"]
+    API --> S["🛡️ Guard<br/>PII masking · injection flag · rate limit"]
+    S --> C["💬 Chat + RAG<br/>embed → top-3 chunks → grounded prompt"]
+    S --> A["🤖 Agent loop<br/>12 tools · max 6 turns"]
+    S --> K["🏷️ Classifier<br/>JSON schema · retry"]
+    S --> M["📷🎤 Photo check · speech-to-text"]
+    A --> T["🔧 Tools → SQLite"]
+    A -. "write tools" .-> H["✋ Human approval"]
+    C & A & K & M --> L["🔀 Metered LLM layer<br/>Claude · Gemini · Ollama<br/>routing + fallback"]
+    L --> X["📊 /metrics"]
+    P["🔌 MCP server"] --> T
+```
+
+**Tech:** Python 3.13 · FastAPI · Pydantic · Claude API / Gemini API / Ollama · Gemini embeddings · BM25 + RRF ·
+SQLite · MCP Python SDK · pytest · GitHub Actions · Docker · Render · Hugging Face Transformers + PEFT (LoRA, Colab)
+
+---
+
+## ▶️ Run it (Windows)
 
 ```powershell
-cd d:\Source\opsmind
+git clone https://github.com/Suriyadhayalan20/OpsMind.git
+cd OpsMind
 python -m venv .venv
-.venv\Scripts\activate
+.venv\Scripts\activate          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -r requirements.txt
 
-copy .env.example .env      # then open .env and add your ANTHROPIC_API_KEY
-uvicorn app.main:app --reload
+copy .env.example .env          # set LLM_PROVIDER=gemini and GEMINI_API_KEY (free: https://aistudio.google.com/apikey)
+python -m scripts.build_index   # turn company files into the RAG index (once)
+uvicorn app.main:app --reload   # add --port 8002 if 8000 is busy
 ```
+Open **http://localhost:8000**. Other AIs: `LLM_PROVIDER=claude` (paid, `ANTHROPIC_API_KEY`) or
+`LLM_PROVIDER=ollama` (free, local: `ollama pull llama3.2`).
 
-Open **http://localhost:8000**, choose an industry, and ask a question.
-
-### 🆓 Use a free AI instead (Ollama)
-1. Install Ollama from **https://ollama.com/download** and open it.
-2. Download a small free model (about 2 GB, one time):
-   ```powershell
-   ollama pull llama3.2
-   ```
-3. In `.env`, set:
-   ```
-   LLM_PROVIDER=ollama
-   ```
-4. Restart the app. Now it uses the free model on your computer.
-
-### ☁️ Use Gemini (free plan, in Google's cloud)
-1. Get a free key at **https://aistudio.google.com/apikey** (sign in with Google).
-2. In `.env`, set:
-   ```
-   LLM_PROVIDER=gemini
-   GEMINI_API_KEY=your-key
-   ```
-3. Restart the app. Now it uses Gemini.
-
-The free plan has a limit (some questions per minute and per day). If you hit it, wait a minute.
-
-Switch any time with `LLM_PROVIDER=claude`, `gemini`, or `ollama`.
-
-API docs (auto-made by FastAPI): **http://localhost:8000/docs**
-
-### Run tests
+### Test and measure
 ```powershell
-pytest -v
+pytest -q                                  # 119 tests, fake AI, free
+python -m scripts.eval_rag --judge         # answers graded by an AI judge
+python -m scripts.eval_retrieval           # search quality
+python -m scripts.eval_agent               # agent tool use
+python -m scripts.eval_safety              # red-team tests
+python -m scripts.eval_classifier          # ticket classifier
+python -m scripts.try_mcp                  # MCP server end-to-end
 ```
-Tests use a fake AI, so they need no API key and cost nothing.
 
-### Run with Docker
-```powershell
-docker compose up --build
-```
+### Put it online
+Free Render blueprint + Docker: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 
 ## 📁 Folder structure
 
 ```
-opsmind/
+OpsMind/
 ├── app/
-│   ├── main.py         # API routes (/api/chat, /api/industries)
-│   ├── llm.py          # all AI calls go through here
-│   ├── industries.py   # loads industry YAML files
-│   └── config.py       # settings from .env
-├── industries/         # one YAML file = one industry
-├── data/               # company files per industry (RAG) + eval sets
-├── prompts/            # prompts as files (classifier, RAG answer)
-├── scripts/            # build_index, eval_classifier, eval_rag
-├── static/index.html   # simple chat web page
-├── tests/              # automatic tests
-├── docs/decisions.md   # why you made each choice (interview gold!)
-├── Dockerfile
-└── docker-compose.yml
+│   ├── main.py          # API routes + guard + rate limit
+│   ├── llm.py           # Claude / Gemini / Ollama: chat, JSON, tools, photos, voice, token usage
+│   ├── rag.py           # chunking, embeddings, vector + BM25 search, query rewriting
+│   ├── classifier.py    # ticket classifier (structured output + retry)
+│   ├── agent.py         # agent loop with human approval
+│   ├── tools.py         # 12 tools        store.py  # small SQLite company data
+│   ├── judge.py         # LLM-as-a-judge  multimodal.py  # photo check + voice
+│   ├── safety.py        # PII masking, injection flag
+│   ├── usage.py         # metering, cost, routing + fallback
+│   └── mcp_server.py    # the same tools over MCP
+├── industries/          # one YAML per industry: prompt, tools, ticket categories, examples
+├── prompts/             # all prompts as files
+├── data/                # company documents per industry + eval sets
+├── scripts/             # build_index + all evals
+├── finetune/            # teacher data + Colab LoRA notebook
+├── static/              # chat, agent, classifier, metrics pages
+├── tests/               # 119 tests
+├── learn/               # FastAPI + RAG lessons
+├── docs/                # decisions (with numbers), learning notes, deploy, resume, demo script
+└── Dockerfile · render.yaml · .github/workflows/ci.yml
 ```
 
+## 🗺️ Roadmap - all 10 steps
+
+- [x] **1** Chat app, 4 industries, Claude / Gemini / Ollama, streaming, tests
+- [x] **2** Prompt engineering + structured output (ticket classifier) - 62% → 83% priority
+- [x] **3** RAG with sources - 19% → 100% correct facts
+- [x] **4** Harder search eval; hybrid search + query rewriting built, kept off by evidence
+- [x] **5** AI judge, red-team safety tests, GitHub Actions
+- [x] **6** Agent: 12 tools, human approval, MCP server
+- [x] **7** Multimodal: photo check, voice input, read aloud
+- [x] **8** Fine-tuning: teacher data + LoRA Colab notebook ([finetune/](finetune/README.md)) - *results to fill in after running on Colab*
+- [x] **9** Privacy masking, cost & latency metrics, model routing with fallback, rate limit, deploy
+- [x] **10** README, resume lines, LinkedIn post, demo script ([docs/](docs/))
+
+📓 **Every decision with real numbers:** [docs/decisions.md](docs/decisions.md) · 📒 **Q&A notes:** [docs/learning-notes.md](docs/learning-notes.md)
+
 ---
 
-## 🗺️ Roadmap
-
-- [x] **Step 1** - Chat app with streaming, 3 industries, tests, Docker
-- [x] **Step 1.5** - Three AI providers: Claude (paid), Gemini (free plan, cloud), Ollama (free, local), switch in `.env`
-- [x] **Step 2** - Good prompts + structured output (ticket classifier) - see below
-- [x] **Step 3** - RAG: AI reads company files and shows the source - see below
-- [x] **Step 4** - Better search: harder test, hybrid search + follow-up rewriting, decided by numbers - see below
-- [x] **Step 5** - Evals: AI judge, safety tests, GitHub Actions - see below
-- [x] **Step 6** - Agent: 12 tools, human approval for actions, MCP server - see below
-- [x] **Step 7** - Multimodal: photo check, voice input, read aloud - see below
-- [x] **Step 8** - Fine-tune a small model: data + Colab notebook ready (training runs on a free Colab GPU) - see [finetune/](finetune/README.md)
-- [x] **Step 9** - Privacy masking, usage & cost tracking (/metrics), model routing with fallback, rate limit, deploy files - see below
-- [ ] **Step 10** - Demo video, blog post
-
----
+# 📖 Step by step
 
 ## 🛡️ Step 9 - Safety, cost, routing, deploy
 

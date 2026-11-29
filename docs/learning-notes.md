@@ -1799,4 +1799,26 @@ first start."
 
 ---
 
+## C48. How do I present this project? (Step 10)
+
+**Simple meaning:** good work that nobody can see doesn't get you hired. Show it clearly. 🎬
+
+| Where | What | File |
+|---|---|---|
+| GitHub | README front page: what it does, results table, diagram, how to run | `README.md` |
+| Resume | 4-6 bullets with REAL numbers | `docs/RESUME.md` |
+| LinkedIn | a post about lessons (not just features) + short video | `docs/LINKEDIN_POST.md` |
+| Video | 3 minutes: chat → agent → photo → voice → classifier → metrics | `docs/DEMO_SCRIPT.md` |
+
+**Golden rule:** only quote numbers you produced and can explain. Re-run the evals before interviews.
+If asked, say honestly it's a learning project built with an AI assistant - then talk about YOUR decisions.
+
+**🏆 Interview answer (30-second pitch):**
+"I built OpsMind, a multi-industry AI assistant: RAG with sources took correct answers from 19% to 100%, a tool
+agent with human approval handles actions like blocking a card, and everything is measured - LLM judge, red-team
+tests, cost and latency metrics, and 119 tests in CI. My favourite lesson: I built hybrid search, measured it, and
+kept it off because the data didn't support it."
+
+---
+
 *Keep adding new questions here as I learn!*

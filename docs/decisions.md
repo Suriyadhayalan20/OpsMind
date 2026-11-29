@@ -228,6 +228,15 @@ In interviews, this is your "experience".
   (CRLF from Windows would break it in Linux). Not deployed / not built locally: needs your Render account; no Docker here.
 - **Tests** now use a temporary database (`tests/conftest.py`) - they were writing into the real one.
 
+## 016 - Step 10: show the work
+- **Date:** 2026-11-29
+- README front page: what it does, results table (real numbers only), architecture diagram (Mermaid), run/test/deploy.
+- `docs/RESUME.md` (resume bullets tied to decisions), `docs/LINKEDIN_POST.md` (draft), `docs/DEMO_SCRIPT.md` (3-minute video).
+- Rule: only quote numbers that are in this file and that I can explain. Fine-tuning numbers stay "to fill in"
+  until the Colab notebook is actually run.
+- Not done by me: recording the video, posting on LinkedIn, deploying on Render, running the Colab training -
+  these need your accounts / GPU.
+
 ---
 
 ## Template
