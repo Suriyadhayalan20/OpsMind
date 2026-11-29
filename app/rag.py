@@ -13,8 +13,11 @@ Two phases:
                ->  put them in the prompt  ->  AI answers + shows the source
 """
 
+import asyncio
 import json
 import math
+import re
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
@@ -22,9 +25,10 @@ from typing import Protocol
 import httpx
 
 from app.config import BASE_DIR, Settings
-from app.llm import LLMError
+from app.llm import ChatModel, LLMError
 
 RAG_PROMPT_FILE = BASE_DIR / "prompts" / "rag_answer.md"
+REWRITE_PROMPT_FILE = BASE_DIR / "prompts" / "rewrite_query.md"
 
 
 # =============================================================================
@@ -92,6 +96,7 @@ class GeminiEmbedder:
     so Google can make question-numbers that match answer-numbers better."""
 
     base_url = "https://generativelanguage.googleapis.com"
+    retry_wait_scale = 1.0  # tests set 0 so they don't wait
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
@@ -122,11 +127,16 @@ class GeminiEmbedder:
                             for t in batch
                         ]
                     }
-                    response = await client.post(
-                        f"/v1beta/models/{self.model}:batchEmbedContents",
-                        json=body,
-                        headers={"x-goog-api-key": key},
-                    )
+                    # Free plan: "busy" (503) / "too many requests" (429) -> wait and retry (backoff).
+                    for wait in [5, 15, None]:
+                        response = await client.post(
+                            f"/v1beta/models/{self.model}:batchEmbedContents",
+                            json=body,
+                            headers={"x-goog-api-key": key},
+                        )
+                        if response.status_code not in (429, 503) or wait is None:
+                            break
+                        await asyncio.sleep(wait * self.retry_wait_scale)
                     if response.status_code == 429:
                         raise LLMError("Gemini free limit reached. Wait a minute and try again.")
                     if response.status_code != 200:
@@ -188,12 +198,69 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 # =============================================================================
+# 3b. KEYWORD SEARCH (BM25) - Step 4
+# =============================================================================
+# Embeddings are great at MEANING ("lost wallet" ~ "block stolen card"),
+# but can miss exact WORDS like codes and names ("NEFT", "Form 16", "NCB").
+# BM25 is the classic keyword search used by search engines for decades.
+STOPWORDS = set(
+    "a an the is are am was were be to of in on at for and or but if it my me i you your we our "
+    "do does did can could how what when where which who why will would should with from by about "
+    "this that these those there have has had any some not no yes so as up".split()
+)
+
+
+def tokenize(text: str) -> list[str]:
+    """Lowercase words, keep things like "comp-off" and "form 16" parts, drop common words."""
+    return [w for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower()) if w not in STOPWORDS]
+
+
+class BM25:
+    """Score = how often the question's words appear in a chunk,
+    with RARE words counting more ("neft" matters more than "account"),
+    and long chunks not winning just because they are long."""
+
+    def __init__(self, documents: list[str], k1: float = 1.5, b: float = 0.75):
+        self.k1, self.b = k1, b
+        self.docs = [Counter(tokenize(d)) for d in documents]
+        self.lengths = [sum(d.values()) for d in self.docs]
+        self.avg_len = (sum(self.lengths) / len(self.lengths)) if self.docs else 0
+        n = len(self.docs)
+        df = Counter(word for d in self.docs for word in d)  # in how many chunks each word appears
+        self.idf = {w: math.log((n - f + 0.5) / (f + 0.5) + 1) for w, f in df.items()}
+
+    def scores(self, query: str) -> list[float]:
+        words = tokenize(query)
+        result = []
+        for doc, length in zip(self.docs, self.lengths):
+            s = 0.0
+            for w in words:
+                tf = doc.get(w, 0)
+                if tf:
+                    s += self.idf[w] * tf * (self.k1 + 1) / (tf + self.k1 * (1 - self.b + self.b * length / self.avg_len))
+            result.append(s)
+        return result
+
+
+def reciprocal_rank_fusion(rankings: list[list[int]], k: int = 60) -> dict[int, float]:
+    """Combine several ranked lists into one. Each list gives points: 1 / (k + position).
+    A chunk that is high in BOTH lists wins. We don't need to compare
+    cosine scores with BM25 scores (different scales) - only positions."""
+    fused: dict[int, float] = {}
+    for ranking in rankings:
+        for position, idx in enumerate(ranking, start=1):
+            fused[idx] = fused.get(idx, 0.0) + 1 / (k + position)
+    return fused
+
+
+# =============================================================================
 # 4. THE INDEX - our tiny "vector database" (one JSON file per industry)
 # =============================================================================
 @dataclass
 class Hit:
     chunk: Chunk
-    score: float
+    score: float  # cosine similarity (meaning)
+    keyword_score: float = 0.0  # BM25 (exact words), Step 4
 
 
 class VectorIndex:
@@ -207,12 +274,36 @@ class VectorIndex:
         self.embedder_name = embedder_name
         self.chunks = chunks
         self.vectors = vectors
+        self._bm25: BM25 | None = None
+
+    @property
+    def bm25(self) -> BM25:
+        if self._bm25 is None:  # built on first use, it's fast
+            self._bm25 = BM25([c.for_embedding() for c in self.chunks])
+        return self._bm25
 
     def search(self, query_vector: list[float], top_k: int, min_score: float) -> list[Hit]:
+        """Step 3: meaning only."""
         hits = [Hit(c, cosine_similarity(query_vector, v)) for c, v in zip(self.chunks, self.vectors)]
         hits = [h for h in hits if h.score >= min_score]
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[:top_k]
+
+    def hybrid_search(self, query: str, query_vector: list[float], top_k: int, min_score: float) -> list[Hit]:
+        """Step 4: meaning + keywords, combined with Reciprocal Rank Fusion.
+
+        A chunk may enter if its MEANING is close enough (cosine >= min_score)
+        OR it is one of the top 3 KEYWORD matches. Then RRF decides the order.
+        """
+        cos = [cosine_similarity(query_vector, v) for v in self.vectors]
+        kw = self.bm25.scores(query)
+        by_meaning = sorted(range(len(cos)), key=lambda i: cos[i], reverse=True)
+        by_keywords = [i for i in sorted(range(len(kw)), key=lambda i: kw[i], reverse=True) if kw[i] > 0]
+
+        allowed = {i for i in by_meaning if cos[i] >= min_score} | set(by_keywords[:3])
+        fused = reciprocal_rank_fusion([by_meaning, by_keywords])
+        order = sorted(allowed, key=lambda i: fused[i], reverse=True)
+        return [Hit(self.chunks[i], cos[i], kw[i]) for i in order[:top_k]]
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,7 +357,38 @@ class Retriever:
         if index is None or not index.chunks:
             return []
         [query_vector] = await self.embedder.embed([question], is_query=True)
-        return index.search(query_vector, self.settings.rag_top_k, self.settings.rag_min_score)
+        k, min_score = self.settings.rag_top_k, self.settings.rag_min_score
+        if self.settings.rag_search_mode == "hybrid":
+            return index.hybrid_search(question, query_vector, k, min_score)
+        return index.search(query_vector, k, min_score)
+
+
+# =============================================================================
+# 5b. FOLLOW-UP QUESTIONS - Step 4
+# =============================================================================
+async def rewrite_query(model: ChatModel, messages: list[dict]) -> str:
+    """Turn a follow-up like "And sick leave?" into a full question using the chat so far.
+
+    Searching for "And sick leave?" alone works badly; "How many sick leave days do I get?" works well.
+    First message? Nothing to rewrite. If the AI call fails, we just search the original text.
+    """
+    question = messages[-1]["content"]
+    if len(messages) < 2:
+        return question
+    chat = "\n".join(f"{m['role'].title()}: {m['content'][:500]}" for m in messages[-7:-1])
+    schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    }
+    user = f"<conversation>\n{chat}\n</conversation>\n<last_message>\n{question}\n</last_message>"
+    try:
+        raw = await model.generate_json(REWRITE_PROMPT_FILE.read_text(encoding="utf-8"), user, schema)
+        rewritten = json.loads(raw)["query"].strip()
+    except (LLMError, ValueError, KeyError, TypeError):
+        return question
+    return rewritten or question
 
 
 # =============================================================================

@@ -91,13 +91,30 @@ opsmind/
 - [x] **Step 1.5** - Three AI providers: Claude (paid), Gemini (free plan, cloud), Ollama (free, local), switch in `.env`
 - [x] **Step 2** - Good prompts + structured output (ticket classifier) - see below
 - [x] **Step 3** - RAG: AI reads company files and shows the source - see below
-- [ ] **Step 4** - Better search: hybrid search, reranking, caching
+- [x] **Step 4** - Better search: harder test, hybrid search + follow-up rewriting, decided by numbers - see below
 - [ ] **Step 5** - Evals: test the AI and get a score ⭐
 - [ ] **Step 6** - Agent: tools (create ticket, check status) + MCP
 - [ ] **Step 7** - Multimodal: photos and voice
 - [ ] **Step 8** - Fine-tune a small model
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 🔍 Step 4 - Smarter search (measure, then decide)
+
+```powershell
+python -m scripts.eval_retrieval     # 32 search questions: direct, paraphrase, keyword, follow-up
+```
+
+| Setup | hit@1 | hit@3 | MRR |
+|---|---|---|---|
+| **vector (default)** | **100%** | **100%** | **1.00** |
+| hybrid (meaning + BM25 keywords, RRF) | 97% | 100% | 0.98 |
+| hybrid + follow-up rewriting | 97% | 100% | 0.98 |
+
+On our data (59 chunks) the extra methods did **not** help, so they are **off by default** and can be turned on in `.env`:
+`RAG_SEARCH_MODE=hybrid`, `RAG_REWRITE_FOLLOWUPS=true`. Details and the reasons: [docs/decisions.md](docs/decisions.md) 010.
 
 ---
 

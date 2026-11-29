@@ -20,7 +20,7 @@
     .msg { max-width: 85%; padding:10px 14px; border-radius:12px; white-space:pre-wrap; line-height:1.45; }
     .user { align-self:flex-end; background:var(--user); color:#fff; }
     .bot { align-self:flex-start; background:var(--bot); }
-    .src { margin-top:8px; padding-top:6px; border-top:1px solid var(--border); color:var(--muted); font-size:0.78rem; }
+    .src { white-space:pre-wrap; margin-top:8px; padding-top:6px; border-top:1px solid var(--border); color:var(--muted); font-size:0.78rem; }
     #samples { display:flex; gap:8px; flex-wrap:wrap; }
     .chip { border:1px solid var(--border); background:var(--card); color:var(--text); border-radius:999px; padding:6px 12px; cursor:pointer; font-size:0.85rem; }
     .chip:hover { border-color:var(--accent); }
@@ -90,6 +90,9 @@
       // Step 3: which company documents were used (sent in a header)
       let sources = [];
       try { sources = JSON.parse(res.headers.get("X-Sources") || "[]"); } catch (e) {}
+      // Step 4: if a follow-up was rewritten, show what was really searched
+      let searched = question;
+      try { searched = JSON.parse(res.headers.get("X-Search-Query") || "null") || question; } catch (e) {}
       // Read the answer piece by piece (streaming)
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -104,7 +107,8 @@
       if (sources.length) {
         const src = document.createElement("div");
         src.className = "src";
-        src.textContent = "📄 Searched: " + sources.map(s => `${s.source} › ${s.section} (${s.score})`).join(" · ");
+        src.textContent = (searched !== question ? `🔎 Searched for: "${searched}"\n` : "")
+          + "📄 Found: " + sources.map(s => `${s.source} › ${s.section} (${s.score})`).join(" · ");
         bubble.appendChild(src);
       }
     } catch (err) {

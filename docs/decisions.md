@@ -88,6 +88,33 @@ In interviews, this is your "experience".
   so top 3 already covers ~40% of all chunks. Harder tests (more documents, follow-up questions,
   questions that need 2 documents) will show weaker spots. That is Step 4.
 
+## 010 - Step 4: harder search test, then decide with numbers
+- **Date:** 2026-11-29
+- **Data:** 8 more company documents -> 16 files, 59 chunks (14-16 per industry).
+- **New test:** 32 search questions (`data/eval/retrieval_questions.jsonl`), 8 per type:
+  direct, paraphrase (different words), keyword (codes like NEFT, NCB, Form 16), follow-up (needs the chat history).
+  Measured with `python -m scripts.eval_retrieval` (search only, no answers - cheap).
+- **Built:** BM25 keyword search + hybrid ranking with Reciprocal Rank Fusion; follow-up query rewriting with the LLM.
+- **Results:**
+
+  | Setup | hit@1 | hit@3 | MRR |
+  |---|---|---|---|
+  | vector (Step 3) | 100% | 100% | 1.00 |
+  | hybrid | 97% | 100% | 0.98 |
+  | vector + rewrite | 97% | 100% | 0.98 |
+  | hybrid + rewrite | 97% | 100% | 0.98 |
+
+- **Why hybrid lost one:** "money back if I paid by UPI?" - keywords "UPI"/"money" pushed *Failed payment* above *Refunds*.
+- **Decision:** keep **vector** as default; hybrid and rewrite stay as settings (`RAG_SEARCH_MODE`, `RAG_REWRITE_FOLLOWUPS`), OFF.
+  They add complexity and (rewrite) one extra AI call per follow-up, with no measured gain here.
+  Re-test when the data grows (hundreds of chunks, many product codes) - that is where they usually help.
+- **Score threshold finding:** right chunks scored 0.62-0.78, but questions NOT in our files scored up to 0.66
+  ("work from home?" ~ Office hours). So a threshold can't detect "not in our documents" - the grounding prompt does that.
+  Kept 0.55: it never drops a real answer and still blocks off-topic text (cricket question: 0.51).
+- **Answer eval after adding documents:** still 100% (16 questions), avg 2.3 s.
+- **Also fixed:** Gemini embeddings now retry 429/503 with backoff (5 s, 15 s) - found when the free plan rate-limited my test.
+- **Honest note:** the test is still small (14-16 chunks per industry). Gemini embeddings are strong at this size.
+
 ---
 
 ## Template

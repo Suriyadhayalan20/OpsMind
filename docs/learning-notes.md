@@ -279,6 +279,59 @@ JSON: category=fraud, priority=urgent, needs_human=true
 
 ---
 
+## 13. What is Step 4? (explained from zero)
+
+**Step 3** = the AI finds the right page in the company files, then answers. 📖
+**Step 4 question:** "Can we make the FINDING even better?" 🔍
+
+**It's like a cricket coach:** 🏏
+1. Give the player HARDER balls (harder test)
+2. Teach 2 new shots (2 new search tricks)
+3. Check the score with and without the new shots
+4. Keep the new shots only if the score goes UP
+
+**1. Harder test:** 16 files (was 8) + 32 tricky questions:
+| Type | Example | Why tricky |
+|---|---|---|
+| Same words | "What is the daily UPI limit?" | Easy |
+| Different words | "I lost my wallet with my card" | File says "Block a stolen card" |
+| Short codes | "NEFT charges?" | Just a code |
+| Follow-up | "Is it free?" | Free WHAT? Needs the earlier message |
+
+**2. Two new tricks:**
+- **Hybrid search** = search by meaning AND by exact words, then combine
+- **Follow-up fix** = turn "Is it free?" into "Is delivery free to Chennai?" before searching
+
+**3. Score:**
+| | Right page found first |
+|---|---|
+| Old way (Step 3) | 100% 🏆 |
+| With new tricks | 97% |
+
+**4. Decision:** new tricks did NOT help (one mistake) → keep the old way. Tricks stay switched OFF in `.env`, ready for later when there are many more files.
+
+**In one line:** Step 4 = I tried 2 new search tricks, tested them fairly, and kept the simple way because it was already the best.
+
+---
+
+## 14. If the search already worked in Step 3, WHY was Step 4 needed?
+
+**Step 3's test was too easy** - only 2 files per industry. Finding the right page among 2 is easy. 😅
+Real companies have hundreds or thousands of files. We had to check: does it still work with MORE files and HARDER questions?
+
+**Like a new bike 🚲:** it works in your street (easy). Before a long trip, you test it on a hill (hard).
+Step 3 = street. Step 4 = hill.
+
+**What Step 4 gave us:**
+1. **Proof** - with 2x files and 32 tricky questions, it still found the right page every time ✅
+2. **A ready test** - `python -m scripts.eval_retrieval` checks the search anytime I change something
+3. **A bug fixed** - Gemini "too many requests" errors now wait and retry 🔧
+4. **Ready for the future** - 2 extra search methods are built and tested, switched OFF until the data grows
+
+**Without Step 4** I could only say "I think my search works". **With Step 4** I can say "I tested it on 32 hard questions - 100%". 💪
+
+---
+
 ## 🏆 Interview Questions (practise saying these out loud)
 
 **Q: What is streaming and why use it?**
@@ -1327,6 +1380,95 @@ If I change 768 → 3072, I must rebuild the index (`python -m scripts.build_ind
 
 **🏆 Interview answer:**
 "768 is the embedding dimension - the vector length. Gemini's embedding model supports 768, 1536, or 3072 with Matryoshka training, so 768 keeps most of the quality at a quarter of the storage and faster search. It's a trade-off I'd re-check with retrieval evals as the data grows."
+
+---
+
+## C29. What is hybrid search? (meaning + keywords)
+
+**Simple meaning:** Search two ways and combine them. 🔍🔍
+| | Meaning search (embeddings) | Keyword search (BM25) |
+|---|---|---|
+| Good at | Different words, same meaning: "lost wallet" → "Block a stolen card" | Exact words, codes: "NEFT", "Form 16", "NCB" |
+| Weak at | Rare codes and names | Different words for the same thing |
+
+**BM25** = classic keyword search (used by search engines for years). Rare words count more:
+"NEFT" (in 1 piece) matters more than "account" (in many pieces).
+
+**Combining = Reciprocal Rank Fusion (RRF):** each list gives points by POSITION: 1 / (60 + position).
+A piece high in both lists wins. We compare positions, not scores (cosine 0.7 and BM25 3.2 are different scales).
+
+**My real result:** hybrid did NOT help on my data (hit@1 100% → 97%). For "money back if I paid by UPI?",
+the words "UPI" + "money" pushed "Failed payment" above the right piece "Refunds".
+So hybrid is OFF by default (`RAG_SEARCH_MODE=hybrid` to turn on).
+
+**🏆 Interview answer:**
+"I implemented hybrid search - BM25 plus embeddings fused with RRF - and measured it on 32 labeled questions.
+On my corpus it didn't beat pure vector search and lost one top-1 due to keyword overlap, so I kept vector as default
+and left hybrid behind a flag for when the corpus has more codes and IDs."
+
+---
+
+## C30. What is query rewriting? (follow-up questions)
+
+**Simple meaning:** A follow-up like "And sick leave?" means nothing alone. 🤷
+Before searching, ask the AI to turn it into a full question using the chat so far.
+
+**Real examples from my test:**
+| User said | Rewritten for search |
+|---|---|
+| "And how long until the new one arrives?" | "How long does it take for a replacement card to arrive after blocking the lost card?" |
+| "Is it free?" | "Is delivery free to Chennai" |
+| "How much do I have to pay from my side?" | "What is the deductible ... for a car insurance claim?" |
+
+**Cost:** one extra AI call (~1 s) per follow-up. Code: `rewrite_query()` in `app/rag.py`, prompt in `prompts/rewrite_query.md`.
+If the call fails → search the original text (never break the chat).
+
+**My real result:** no gain on my small data (vector search already found the right piece), so OFF by default
+(`RAG_REWRITE_FOLLOWUPS=true` to turn on). In big document sets it usually matters much more.
+
+**🏆 Interview answer:**
+"For multi-turn chat I rewrite follow-ups into standalone queries with the LLM before retrieval, with a fallback
+to the raw message. It rewrote my test follow-ups correctly, but retrieval was already perfect on my small corpus,
+so it's a flag - not worth an extra LLM call per turn until the data proves it."
+
+---
+
+## C31. Why did we NOT turn on the new features? (decide with numbers)
+
+**Simple meaning:** New ≠ better. Measure first. If it doesn't help, don't use it. 📏
+
+| Feature | Helped? | Cost | Decision |
+|---|---|---|---|
+| Hybrid search | No (one mistake) | More code to maintain | Off (flag) |
+| Query rewriting | No (already 100%) | +1 AI call, +1 s, uses free quota | Off (flag) |
+| Retry on 429/503 | Yes (my test was failing) | Tiny | On ✅ |
+
+This is what senior engineers do: every feature must earn its place with evidence.
+Keep the code + tests, so it's ready when the data grows.
+
+**🏆 Interview answer:**
+"I treat retrieval changes like experiments. I built a harder labeled set, compared four setups, and kept the
+simplest one that scored best. The others stay behind flags with tests, ready to re-evaluate when the corpus grows."
+
+---
+
+## C32. Can a similarity score tell "this is NOT in our documents"? (No!)
+
+**My real numbers:**
+| | Best score |
+|---|---|
+| Right pieces for real questions | 0.62 to 0.78 |
+| "Can I work from home on Fridays?" (not in files) | **0.66** (close to "Office hours") |
+| "Who won the cricket match?" (off-topic) | 0.51 |
+
+0.66 is higher than some real answers (0.62)! So no number can split "answerable" from "not in our files".
+**Who stops the guessing then?** The prompt rule: "If the documents don't contain the answer, say I don't know." ✅
+**What is the threshold (0.55) for?** Throwing away clearly unrelated text (like cricket), without losing real answers.
+
+**🏆 Interview answer:**
+"Similarity thresholds can't reliably detect unanswerable questions - in my data an out-of-scope question scored
+higher than some correct chunks. I set the threshold below the lowest correct score to avoid losing answers, and
+rely on the grounded prompt to refuse; my answer eval confirms 4/4 correct refusals."
 
 ---
 

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     index_dir: Path = BASE_DIR / "data" / "index"  # built by:  python -m scripts.build_index
     rag_top_k: int = 3  # how many document pieces to give the AI
     rag_min_score: float = 0.55  # ignore pieces less similar than this (0 = unrelated, 1 = same meaning)
+    # ---- Step 4: smarter search (both OFF by default - my eval showed no gain on our data, see decisions 010) ----
+    rag_search_mode: Literal["vector", "hybrid"] = "vector"  # hybrid = meaning + keywords (BM25) together
+    rag_rewrite_followups: bool = False  # turn "and sick leave?" into a full question before searching (+1 AI call)
 
     # Safety limit: max characters in one user message
     max_message_chars: int = 8000

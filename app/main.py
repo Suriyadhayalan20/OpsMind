@@ -20,7 +20,7 @@ from app.classifier import ClassificationError, ClassifyResponse, classify_ticke
 from app.config import BASE_DIR, settings
 from app.industries import Industry, load_industries
 from app.llm import ChatModel, LLMError, create_chat_model
-from app.rag import Retriever, build_rag_prompt, create_embedder
+from app.rag import Retriever, build_rag_prompt, create_embedder, rewrite_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("opsmind")
@@ -124,16 +124,23 @@ async def chat(
     # ---- Step 3: RAG - find the matching company document pieces first ----
     system = industry.system_prompt
     sources: list[dict] = []
+    search_query = messages[-1]["content"]
     if retriever is not None:
         try:
-            hits = await retriever.search(industry.id, messages[-1]["content"])
+            # Step 4: follow-up like "and sick leave?" -> full question (if turned on in .env)
+            if settings.rag_rewrite_followups:
+                search_query = await rewrite_query(model, messages)
+            hits = await retriever.search(industry.id, search_query)
             system = build_rag_prompt(industry.system_prompt, hits)
             sources = [{"source": h.chunk.source, "section": h.chunk.section, "score": round(h.score, 2)} for h in hits]
         except LLMError as e:
             # Search failed (e.g. no internet): answer without documents instead of failing.
             log.warning("RAG search failed, answering without documents: %s", e.user_message)
 
-    log.info("chat industry=%s turns=%d sources=%s", industry.id, len(messages), [s["source"] for s in sources])
+    log.info(
+        "chat industry=%s turns=%d query=%r sources=%s",
+        industry.id, len(messages), search_query[:80], [s["source"] for s in sources],
+    )
 
     async def generate() -> AsyncIterator[str]:
         try:
@@ -166,7 +173,7 @@ async def chat(
 
     # The answer is streamed as plain text, so the sources travel in a header.
     # (Headers must be plain ASCII - json.dumps escapes anything else.)
-    headers = {"X-Sources": json.dumps(sources)}
+    headers = {"X-Sources": json.dumps(sources), "X-Search-Query": json.dumps(search_query)}
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8", headers=headers)
 
 
