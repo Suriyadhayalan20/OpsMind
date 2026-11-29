@@ -4,6 +4,7 @@ Run:  uvicorn app.main:app --reload
 Open: http://localhost:8000
 """
 
+import json
 import logging
 from collections.abc import AsyncIterator
 from functools import lru_cache
@@ -19,6 +20,7 @@ from app.classifier import ClassificationError, ClassifyResponse, classify_ticke
 from app.config import BASE_DIR, settings
 from app.industries import Industry, load_industries
 from app.llm import ChatModel, LLMError, create_chat_model
+from app.rag import Retriever, build_rag_prompt, create_embedder
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("opsmind")
@@ -38,6 +40,15 @@ def get_industries() -> dict[str, Industry]:
 def get_chat_model() -> ChatModel:
     log.info("Using LLM provider: %s", settings.llm_provider)
     return create_chat_model(settings)
+
+
+@lru_cache
+def get_retriever() -> Retriever | None:
+    """Step 3: RAG. Returns None if no index was built yet (chat still works, without documents)."""
+    if not settings.index_dir.exists():
+        log.warning("No RAG index found. Run:  python -m scripts.build_index")
+        return None
+    return Retriever(settings, create_embedder(settings))
 
 
 # ---------- Request models (input checking) ----------
@@ -102,17 +113,31 @@ async def chat(
     req: ChatRequest,
     industries: dict[str, Industry] = Depends(get_industries),
     model: ChatModel = Depends(get_chat_model),
+    retriever: Retriever | None = Depends(get_retriever),
 ) -> StreamingResponse:
     industry = industries.get(req.industry_id)
     if industry is None:
         raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
 
     messages = [m.model_dump() for m in req.messages]
-    log.info("chat industry=%s turns=%d", industry.id, len(messages))
+
+    # ---- Step 3: RAG - find the matching company document pieces first ----
+    system = industry.system_prompt
+    sources: list[dict] = []
+    if retriever is not None:
+        try:
+            hits = await retriever.search(industry.id, messages[-1]["content"])
+            system = build_rag_prompt(industry.system_prompt, hits)
+            sources = [{"source": h.chunk.source, "section": h.chunk.section, "score": round(h.score, 2)} for h in hits]
+        except LLMError as e:
+            # Search failed (e.g. no internet): answer without documents instead of failing.
+            log.warning("RAG search failed, answering without documents: %s", e.user_message)
+
+    log.info("chat industry=%s turns=%d sources=%s", industry.id, len(messages), [s["source"] for s in sources])
 
     async def generate() -> AsyncIterator[str]:
         try:
-            async for piece in model.stream_answer(industry.system_prompt, messages):
+            async for piece in model.stream_answer(system, messages):
                 yield piece
         # Most specific errors first, so each gets a clear message.
         except LLMError as e:
@@ -139,7 +164,10 @@ async def chat(
             log.exception("Unexpected error while answering")
             yield "\n[Error: Something went wrong. Please try again.]"
 
-    return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
+    # The answer is streamed as plain text, so the sources travel in a header.
+    # (Headers must be plain ASCII - json.dumps escapes anything else.)
+    headers = {"X-Sources": json.dumps(sources)}
+    return StreamingResponse(generate(), media_type="text/plain; charset=utf-8", headers=headers)
 
 
 # ---------- Step 2: ticket classifier ----------

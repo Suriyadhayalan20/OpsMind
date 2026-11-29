@@ -35,6 +35,17 @@ class Settings(BaseSettings):
     # Where industry config files live (one YAML file = one industry)
     industries_dir: Path = BASE_DIR / "industries"
 
+    # ---- Step 3: RAG ----
+    # Embeddings turn text into numbers. Claude has no embedding API, so we use Gemini or Ollama.
+    embedding_provider: Literal["gemini", "ollama"] = "gemini"
+    gemini_embedding_model: str = "gemini-embedding-001"
+    ollama_embedding_model: str = "nomic-embed-text"  # run once:  ollama pull nomic-embed-text
+    embedding_dims: int = 768  # length of each number list (Gemini only; Ollama decides itself)
+    data_dir: Path = BASE_DIR / "data"  # company files: data/<industry>/*.md
+    index_dir: Path = BASE_DIR / "data" / "index"  # built by:  python -m scripts.build_index
+    rag_top_k: int = 3  # how many document pieces to give the AI
+    rag_min_score: float = 0.55  # ignore pieces less similar than this (0 = unrelated, 1 = same meaning)
+
     # Safety limit: max characters in one user message
     max_message_chars: int = 8000
 

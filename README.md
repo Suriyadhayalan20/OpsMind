@@ -73,7 +73,9 @@ opsmind/
 │   ├── industries.py   # loads industry YAML files
 │   └── config.py       # settings from .env
 ├── industries/         # one YAML file = one industry
-├── data/               # sample company files per industry (used in Step 3)
+├── data/               # company files per industry (RAG) + eval sets
+├── prompts/            # prompts as files (classifier, RAG answer)
+├── scripts/            # build_index, eval_classifier, eval_rag
 ├── static/index.html   # simple chat web page
 ├── tests/              # automatic tests
 ├── docs/decisions.md   # why you made each choice (interview gold!)
@@ -88,7 +90,7 @@ opsmind/
 - [x] **Step 1** - Chat app with streaming, 3 industries, tests, Docker
 - [x] **Step 1.5** - Three AI providers: Claude (paid), Gemini (free plan, cloud), Ollama (free, local), switch in `.env`
 - [x] **Step 2** - Good prompts + structured output (ticket classifier) - see below
-- [ ] **Step 3** - RAG: AI reads company files (pgvector)
+- [x] **Step 3** - RAG: AI reads company files and shows the source - see below
 - [ ] **Step 4** - Better search: hybrid search, reranking, caching
 - [ ] **Step 5** - Evals: test the AI and get a score ⭐
 - [ ] **Step 6** - Agent: tools (create ticket, check status) + MCP
@@ -96,6 +98,39 @@ opsmind/
 - [ ] **Step 8** - Fine-tune a small model
 - [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 📚 Step 3 - RAG (the AI reads company files)
+
+**Build the index once** (and again after changing files in `data/<industry>/`):
+```powershell
+python -m scripts.build_index
+```
+Then restart the app and ask in the chat: *"How many casual leaves do I get?"*
+Under the answer you see which files were searched: `📄 Searched: hr/leave_policy.md › Leave types per year (0.71)`
+
+**How it works**
+```
+Once:   company file -> cut by "## section" (chunks) -> numbers (embeddings) -> data/index/<industry>.json
+Ask:    question -> numbers -> 3 closest chunks (cosine similarity) -> prompt -> answer + (Source: file)
+```
+
+**Measured** on 16 questions (12 answerable, 4 not in our files) - `python -m scripts.eval_rag` / `--no-rag`:
+
+| | Correct facts | Says "I don't know" when it should | Overall |
+|---|---|---|---|
+| Without RAG | 25% | 0% (it invented answers) | 19% |
+| **With RAG** | **100%** | **100%** | **100%** |
+
+Small, easy test set - see [docs/decisions.md](docs/decisions.md) 008-009 for details and limits.
+
+| File | What it does |
+|---|---|
+| `app/rag.py` | Chunking, embeddings (Gemini/Ollama), cosine similarity, index, retriever |
+| `prompts/rag_answer.md` | Rules: use only the documents, cite source, say "I don't know" |
+| `scripts/build_index.py` | Builds `data/index/` |
+| `scripts/eval_rag.py` | Measures RAG vs no RAG |
 
 ---
 

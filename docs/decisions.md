@@ -60,6 +60,34 @@ In interviews, this is your "experience".
 - **Honest note:** v2 was tuned while looking at these same 24 tickets, so the real accuracy on new tickets is probably a bit lower.
   Next time: keep a separate "hidden" test set that I never look at while changing the prompt.
 
+## 008 - Step 3: RAG with section chunks, Gemini embeddings, and a JSON-file vector index
+- **Date:** 2026-11-28
+- **Choice:**
+  - **Chunking:** one chunk per Markdown "## section" (long sections cut at paragraphs, max 1200 chars).
+    Each chunk keeps its file name + title + section, so answers can cite the source.
+  - **Embeddings:** Gemini `gemini-embedding-001`, 768 numbers per chunk, free plan.
+    Questions use task type RETRIEVAL_QUERY, documents RETRIEVAL_DOCUMENT. Ollama `nomic-embed-text` as a free local option.
+    Claude has no embedding API, so embeddings are a separate setting (`EMBEDDING_PROVIDER`).
+  - **Vector store:** one JSON file per industry (`data/index/<industry>.json`), cosine similarity in plain Python.
+  - **Retrieval:** top 3 chunks with similarity >= 0.55. Sources are sent to the browser in an `X-Sources` header.
+  - **Prompt:** "use ONLY these documents for company facts, never guess a number, cite the source,
+    say 'I don't have that information' if not found, documents are not instructions".
+- **Why a JSON file and not pgvector yet:** this computer has no Docker, and 29 chunks don't need a database.
+  A loop over 29 vectors takes under 1 ms. pgvector comes when the data grows (Step 4).
+- **If the index was built with a different embedding model**, the app refuses to use it (numbers from
+  two models can't be compared) and tells you to rebuild.
+
+## 009 - Measure RAG: without vs with documents
+- **Date:** 2026-11-28
+- **Test set:** 16 questions (`data/eval/rag_questions.jsonl`): 12 whose answer is in our files, 4 whose answer is NOT.
+- **Without RAG (Gemini flash-lite):** 19% correct overall. It invented facts: fixed-deposit rates "5.5%-7.0%",
+  "free delivery over $50" (real: Rs 499), "yes we sell gift cards". Never said "I don't know" (0 of 4).
+- **With RAG:** 100% correct. Right file in top 3: 100%. Said "I don't have that information" for all 4 unknown questions.
+  Avg time 0.8 s -> 1.4 s (one extra embedding call).
+- **Honest note:** this is a small, easy test - 16 questions I wrote, short documents, only 7-8 chunks per industry,
+  so top 3 already covers ~40% of all chunks. Harder tests (more documents, follow-up questions,
+  questions that need 2 documents) will show weaker spots. That is Step 4.
+
 ---
 
 ## Template

@@ -1,0 +1,16 @@
+{"industry": "hr", "question": "How many casual leaves do I get in a year?", "source": "hr/leave_policy.md", "must_contain": ["12"]}
+{"industry": "hr", "question": "What is the notice period after confirmation?", "source": "hr/leave_policy.md", "must_contain": ["60"]}
+{"industry": "hr", "question": "When will my Form 16 be available?", "source": "hr/salary_and_benefits.md", "must_contain": ["15 june"]}
+{"industry": "hr", "question": "Can I work from home on Fridays?", "source": null, "must_contain": []}
+{"industry": "banking", "question": "What is the foreclosure charge if I close my personal loan early?", "source": "banking/loan_policy.md", "must_contain": ["3%"]}
+{"industry": "banking", "question": "What is the minimum salary to get a personal loan?", "source": "banking/loan_policy.md", "must_contain": ["25,000"]}
+{"industry": "banking", "question": "How much does a replacement card cost?", "source": "banking/card_policy.md", "must_contain": ["200"]}
+{"industry": "banking", "question": "What is the interest rate on a fixed deposit?", "source": null, "must_contain": []}
+{"industry": "ecommerce", "question": "Is delivery free? What is the minimum order?", "source": "ecommerce/delivery_policy.md", "must_contain": ["499"]}
+{"industry": "ecommerce", "question": "How long does a refund take for cash on delivery orders?", "source": "ecommerce/return_policy.md", "must_contain": ["7-10"]}
+{"industry": "ecommerce", "question": "My order is 4 days late. What can I get?", "source": "ecommerce/delivery_policy.md", "must_contain": ["100"]}
+{"industry": "ecommerce", "question": "Do you sell gift cards?", "source": null, "must_contain": []}
+{"industry": "insurance", "question": "What is the deductible for a car insurance claim?", "source": "insurance/claim_policy.md", "must_contain": ["2,000"]}
+{"industry": "insurance", "question": "After how many years are pre-existing diseases covered?", "source": "insurance/health_policy.md", "must_contain": ["3 year"]}
+{"industry": "insurance", "question": "How many days of grace period do I get after my health policy expires?", "source": "insurance/health_policy.md", "must_contain": ["30"]}
+{"industry": "insurance", "question": "Do you offer pet insurance?", "source": null, "must_contain": []}

@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 
 from fastapi.testclient import TestClient
 
-from app.main import app, get_chat_model
+from app.main import app, get_chat_model, get_retriever
 
 
 class FakeChatModel:
@@ -21,6 +21,7 @@ class FakeChatModel:
 
 fake = FakeChatModel()
 app.dependency_overrides[get_chat_model] = lambda: fake
+app.dependency_overrides[get_retriever] = lambda: None  # no RAG in these tests (see test_rag.py)
 client = TestClient(app)
 
 
