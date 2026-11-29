@@ -207,6 +207,27 @@ In interviews, this is your "experience".
   The question to answer with the numbers: is it accurate ENOUGH for routine tickets?
 - **Honest notes:** synthetic labels have some noise (e.g. "TV screen cracked" labeled high; our rule says medium).
 
+## 015 - Step 9: privacy masking, usage + cost tracking, model routing, deploy
+- **Date:** 2026-11-29
+- **Privacy** (`app/safety.py`): before any user text reaches the AI or logs, hide card numbers (Luhn-checked,
+  keep last 4), Aadhaar, PAN, phone, email, OTP/PIN/CVV/password values. Business IDs (OD1001, E101, CL5001),
+  amounts, dates are kept - tested. Applied to chat, agent, classifier (and the photo step's text).
+- **Prompt-injection flag:** simple patterns, logged and counted; can block with `BLOCK_PROMPT_INJECTION=true`.
+  Honest: patterns are easy to get around - the real protections are prompt rules, tool approval, and limited tools.
+- **Usage tracking** (`app/usage.py`): `MeteredModel` wraps every provider and saves each call (kind, model,
+  input/output tokens, latency, ok, cost) in SQLite. `/api/metrics` + `/metrics` page: calls, errors, tokens,
+  cost, p50/p95 latency, per model, safety events. Prices: Claude from the official table; Gemini = 0 (free plan).
+  **Bug found by a test:** a failed call re-counted the previous call's tokens - fixed by resetting before each call.
+- **Routing** (`ROUTING_ENABLED=true`): easy chat questions / classification / voice -> cheap model; long or
+  reasoning questions and the agent -> strong model. Live: "UPI limit?" -> cheap; "Explain why my loan could be
+  rejected..." -> strong. **The strong Gemini model returned "busy" on the free plan** -> added fallback to the
+  cheap model (a weaker answer beats an error). Off by default; quality with routing not separately evaluated yet.
+- **Rate limit:** 30 POST /api/* per visitor per minute (in memory) -> 429.
+- **Deploy:** Dockerfile (non-root, $PORT, health check, builds the RAG index on first start), `render.yaml`
+  (free Render blueprint, key entered in Render), `docs/DEPLOY.md`. `.gitattributes` forces LF for start.sh
+  (CRLF from Windows would break it in Linux). Not deployed / not built locally: needs your Render account; no Docker here.
+- **Tests** now use a temporary database (`tests/conftest.py`) - they were writing into the real one.
+
 ---
 
 ## Template

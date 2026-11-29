@@ -90,6 +90,8 @@ class ClaudeChatModel:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._client: anthropic.AsyncAnthropic | None = None
+        self.model_name = settings.llm_model
+        self.last_usage = (0, 0)  # Step 9: (input tokens, output tokens) of the last call
 
     @property
     def client(self) -> anthropic.AsyncAnthropic:
@@ -114,6 +116,7 @@ class ClaudeChatModel:
             async for text in stream.text_stream:
                 yield text
             final = await stream.get_final_message()
+        self.last_usage = (final.usage.input_tokens, final.usage.output_tokens)
 
         if final.stop_reason == "refusal":
             yield "\n\nSorry, I can't help with that request."
@@ -142,6 +145,7 @@ class ClaudeChatModel:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
+        self.last_usage = (response.usage.input_tokens, response.usage.output_tokens)
         if response.stop_reason == "refusal":
             raise LLMError("The AI declined to classify this text.")
         return next((b.text for b in response.content if b.type == "text"), "")
@@ -183,6 +187,7 @@ class ClaudeChatModel:
         )
         if response.stop_reason == "refusal":
             raise LLMError("The AI declined this request.")
+        self.last_usage = (response.usage.input_tokens, response.usage.output_tokens)
         raw = [b.model_dump(exclude_none=True) for b in response.content if b.type != "fallback"]
         text = "".join(b.text for b in response.content if b.type == "text")
         calls = [ToolCall(b.id, b.name, dict(b.input)) for b in response.content if b.type == "tool_use"]
@@ -209,6 +214,8 @@ class GeminiChatModel:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
         self.transport = transport  # tests pass a fake transport here
+        self.model_name = settings.gemini_model
+        self.last_usage = (0, 0)
 
     async def stream_answer(self, system: str, messages: list[dict]) -> AsyncIterator[str]:
         key = self.settings.gemini_api_key
@@ -246,6 +253,7 @@ class GeminiChatModel:
                         if not line.startswith("data:"):
                             continue
                         chunk = json.loads(line[len("data:"):])
+                        self._read_usage(chunk)
                         candidates = chunk.get("candidates") or []
                         if not candidates:
                             # No answer at all: Gemini blocked the question itself.
@@ -308,6 +316,7 @@ class GeminiChatModel:
 
         if response.status_code != 200:
             raise LLMError(self._error_message(response, model))
+        self._read_usage(response.json())
         candidates = response.json().get("candidates") or []
         if not candidates:
             raise LLMError("Gemini declined to classify this text.")
@@ -384,6 +393,7 @@ class GeminiChatModel:
         if response.status_code != 200:
             raise LLMError(self._error_message(response, model))
 
+        self._read_usage(response.json())
         candidates = response.json().get("candidates") or []
         if not candidates:
             raise LLMError("Gemini declined this request.")
@@ -394,6 +404,11 @@ class GeminiChatModel:
             for p in parts if "functionCall" in p
         ]
         return AgentReply(text, calls, parts)
+
+    def _read_usage(self, data: dict) -> None:
+        meta = data.get("usageMetadata")
+        if meta:
+            self.last_usage = (meta.get("promptTokenCount", 0), meta.get("candidatesTokenCount", 0) + meta.get("thoughtsTokenCount", 0))
 
     @staticmethod
     def _error_message(response: httpx.Response, model: str) -> str:
@@ -428,6 +443,8 @@ class OllamaChatModel:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
         self.transport = transport  # tests pass a fake transport here
+        self.model_name = settings.ollama_model
+        self.last_usage = (0, 0)
 
     async def stream_answer(self, system: str, messages: list[dict]) -> AsyncIterator[str]:
         model = self.settings.ollama_model
@@ -461,6 +478,7 @@ class OllamaChatModel:
                         if text:
                             yield text
                         if chunk.get("done"):
+                            self.last_usage = (chunk.get("prompt_eval_count", 0), chunk.get("eval_count", 0))
                             done_reason = chunk.get("done_reason")
                             break
 
@@ -504,7 +522,9 @@ class OllamaChatModel:
             raise LLMError(f"Model '{model}' is not downloaded. Run:  ollama pull {model}")
         if response.status_code != 200:
             raise LLMError(f"Ollama returned an error ({response.status_code}).")
-        return response.json().get("message", {}).get("content", "")
+        data = response.json()
+        self.last_usage = (data.get("prompt_eval_count", 0), data.get("eval_count", 0))
+        return data.get("message", {}).get("content", "")
 
     async def transcribe(self, audio_b64: str, mime_type: str) -> str:
         raise LLMError("Voice needs Gemini. Set LLM_PROVIDER=gemini (free key) to use the microphone.")
@@ -539,7 +559,9 @@ class OllamaChatModel:
             raise LLMError("Ollama is not running. Open the Ollama app, or run:  ollama serve") from None
         if response.status_code != 200:
             raise LLMError(f"Ollama returned an error ({response.status_code}).")
-        msg = response.json().get("message", {})
+        data = response.json()
+        self.last_usage = (data.get("prompt_eval_count", 0), data.get("eval_count", 0))
+        msg = data.get("message", {})
         calls = [ToolCall(new_call_id(), c["function"]["name"], c["function"].get("arguments") or {}) for c in msg.get("tool_calls") or []]
         return AgentReply(msg.get("content", ""), calls, None)
 

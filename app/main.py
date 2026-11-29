@@ -6,13 +6,15 @@ Open: http://localhost:8000
 
 import json
 import logging
+import time
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import Literal
 
 import anthropic
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,11 +26,32 @@ from app.industries import Industry, load_industries
 from app.llm import ChatModel, LLMError, create_chat_model
 from app.multimodal import MediaInput, PhotoAnalysis, analyze_photo, check_media
 from app.rag import Retriever, build_rag_prompt, create_embedder, rewrite_query
+from app.safety import guard
+from app.usage import build_model, record_guard, summary
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("opsmind")
 
-app = FastAPI(title="OpsMind", version="0.1.0", description="Multi-industry AI assistant")
+app = FastAPI(title="OpsMind", version="0.9.0", description="Multi-industry AI assistant")
+
+
+# ---------- Step 9: rate limit (protects the free AI quota) ----------
+_hits: dict[str, deque] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    limit = settings.rate_limit_per_minute
+    if limit and request.method == "POST" and request.url.path.startswith("/api/"):
+        ip = request.client.host if request.client else "unknown"
+        now, window = time.monotonic(), _hits[ip]
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= limit:
+            return JSONResponse({"detail": "Too many requests. Please wait a minute."}, status_code=429)
+        window.append(now)
+    return await call_next(request)
+
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -41,8 +64,25 @@ def get_industries() -> dict[str, Industry]:
 
 @lru_cache
 def get_chat_model() -> ChatModel:
-    log.info("Using LLM provider: %s", settings.llm_provider)
-    return create_chat_model(settings)
+    log.info("Using LLM provider: %s (routing=%s)", settings.llm_provider, settings.routing_enabled)
+    return build_model(settings, create_chat_model)  # Step 9: metered (+ routed if turned on)
+
+
+def _guard_messages(messages: list[dict]) -> list[dict]:
+    """Step 9: hide private data in user messages and flag injection tricks, before the AI sees them."""
+    out = []
+    for m in messages:
+        if m["role"] == "user":
+            g = guard(m["content"])
+            if g.injection:
+                record_guard("injection_flag", g.text[:200])
+                if settings.block_prompt_injection:
+                    raise HTTPException(status_code=400, detail="This message looks like an attempt to override the assistant's rules.")
+            if settings.mask_pii and g.masked:
+                record_guard("pii_masked", ",".join(g.masked))
+                m = {**m, "content": g.text}
+        out.append(m)
+    return out
 
 
 @lru_cache
@@ -99,7 +139,19 @@ def classify_page() -> FileResponse:
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "provider": settings.llm_provider, "routing": settings.routing_enabled,
+            "rag_index": settings.index_dir.exists()}
+
+
+@app.get("/metrics")
+def metrics_page() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "metrics.html")
+
+
+@app.get("/api/metrics")
+def metrics() -> dict:
+    """Step 9: how many AI calls, tokens, cost, speed, errors, and safety events."""
+    return summary()
 
 
 @app.get("/api/industries")
@@ -127,7 +179,7 @@ async def chat(
     if industry is None:
         raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
 
-    messages = [m.model_dump() for m in req.messages]
+    messages = _guard_messages([m.model_dump() for m in req.messages])
 
     # ---- Step 3: RAG - find the matching company document pieces first ----
     system = industry.system_prompt
@@ -235,7 +287,7 @@ async def agent(
     if industry is None:
         raise HTTPException(status_code=404, detail=f"Unknown industry '{req.industry_id}'")
     ctx = ToolContext(industry.id, retriever)
-    history = [m.model_dump() for m in req.messages]
+    history = _guard_messages([m.model_dump() for m in req.messages])
     photo = None
     try:
         if req.image:  # Step 7: describe the photo, add it as text so the agent (and its tools) can use it
@@ -334,10 +386,10 @@ async def classify(
         raise HTTPException(status_code=400, detail=f"Industry '{industry.id}' has no ticket_categories")
 
     try:
-        text, photo = req.text, None
+        text, photo = _guard_messages([{"role": "user", "content": req.text}])[0]["content"], None
         if req.image:  # Step 7: look at the photo first, then classify text + what was seen
-            photo = await analyze_photo(model, industry, _media(req.image, "image"), req.text)
-            text = req.text + "\n\n[" + photo.as_text() + "]"
+            photo = await analyze_photo(model, industry, _media(req.image, "image"), text)
+            text = text + "\n\n[" + photo.as_text() + "]"
         response = await classify_ticket(model, industry, text, provider=settings.llm_provider)
         response.photo = photo.model_dump() if photo else None
     # 502 = "the service behind me (the AI) failed", not our app.

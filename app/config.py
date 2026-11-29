@@ -52,5 +52,13 @@ class Settings(BaseSettings):
     # Safety limit: max characters in one user message
     max_message_chars: int = 8000
 
+    # ---- Step 9: safety, cost, routing, protection ----
+    mask_pii: bool = True  # hide card numbers, Aadhaar, PAN, phones, emails, OTPs before the AI sees them
+    block_prompt_injection: bool = False  # True = refuse messages that look like "ignore your rules" (False = just log)
+    routing_enabled: bool = False  # True = cheap model for easy work, strong model for hard work
+    cheap_model: str = "gemini-flash-lite-latest"  # for Claude e.g. claude-haiku-5-5
+    strong_model: str = "gemini-flash-latest"  # for Claude e.g. claude-opus-5-5
+    rate_limit_per_minute: int = 30  # per visitor (IP), protects the free AI quota; 0 = off
+
 
 settings = Settings()

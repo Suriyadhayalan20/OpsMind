@@ -1,0 +1,20 @@
+# Render "Blueprint" - one-click deploy: Render dashboard > New > Blueprint > pick this GitHub repo.
+# Free plan: the app sleeps after 15 minutes without visitors and wakes up in ~1 minute on the next visit.
+services:
+  - type: web
+    name: opsmind
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: GEMINI_API_KEY
+        sync: false            # Render asks you to paste it - it is never stored in GitHub
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "20"
+      - key: MASK_PII
+        value: "true"

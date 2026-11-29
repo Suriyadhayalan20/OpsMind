@@ -1718,4 +1718,85 @@ enough. I'd also watch for label noise from synthetic data."
 
 ---
 
+## C44. What is PII masking? Why hide data before the AI?
+
+**PII** = Personally Identifiable Information: card numbers, Aadhaar, PAN, phone, email, OTP. 🔒
+
+**Why hide it?** AI companies keep requests for some time, logs are read by many people, and a leak is a big
+legal problem. The AI doesn't need your full card number - "card ending 1111" is enough.
+
+**Real example:**
+`My card 4111 1111 1111 1111 is lost, OTP is 123456` → the AI sees `My card [card ending 1111] is lost, OTP is [hidden]`
+
+**Smart detail:** card numbers have a check digit (**Luhn**), so random long numbers (account numbers, amounts)
+are NOT hidden by mistake. Order IDs, employee IDs, dates stay - the tools need them.
+
+**🏆 Interview answer:**
+"I mask PII before text reaches the LLM or logs - cards with a Luhn check keeping the last 4, Aadhaar, PAN, phones,
+emails and OTP values - while keeping business IDs the agent's tools need. It's tested both ways: data hidden,
+IDs kept."
+
+---
+
+## C45. How do I track AI cost and speed?
+
+**Simple meaning:** every AI call is written down like a bill. 🧾
+`MeteredModel` wraps every provider → saves kind, model, tokens in/out, time, ok/error, cost → `/metrics` page.
+
+**Cost = tokens × price.** Example (Claude Opus 5.5: $4 input / $20 output per 1M tokens):
+1,000 in + 200 out = 0.004 + 0.004 = **$0.008** per call.
+
+**p50 / p95 latency:** p50 = typical speed; p95 = slow cases (95% of calls are faster). Users feel the p95.
+
+**Real bug found by a test:** when a call FAILED, the meter re-used the previous call's token numbers →
+fixed by resetting the count before each call.
+
+**🏆 Interview answer:**
+"I meter every LLM call through a wrapper - tokens, latency, errors, estimated cost from a price table - and expose
+p50/p95 latency and per-model cost on a metrics page. A unit test caught stale token counts on failed calls."
+
+---
+
+## C46. What is model routing (and fallback)?
+
+**Simple meaning:** don't use the expensive model for easy work. 🔀
+| Work | Model |
+|---|---|
+| "What is the UPI limit?" (short, simple), classification, voice | cheap & fast |
+| "Explain why my loan was rejected..." (long, reasoning), agent with tools | strong |
+
+**Fallback:** in my live test the strong Gemini model said "busy" on the free plan → the user got an error.
+Fix: if the strong model fails, use the cheap one. A weaker answer beats an error.
+
+**Honest:** my routing rule is simple (length + words like "why", "explain"). Better: measure quality per route
+with evals, or let a small classifier decide.
+
+**🏆 Interview answer:**
+"I route by request difficulty - cheap model for simple questions and classification, strong model for reasoning
+and agent turns - with automatic fallback to the cheap model when the strong one is overloaded. Next step would be
+validating the routing rule with evals per route."
+
+---
+
+## C47. How do I put an AI app online (deploy)?
+
+**Simple meaning:** run the app on a computer in the cloud with a public URL. 🌍
+
+**My setup:**
+- **Docker** packs the app + Python + packages in one box → runs the same everywhere
+- **Render** (free) builds the box from GitHub and gives a URL; the API key is entered in Render, never in GitHub
+- **start.sh** builds the RAG index on first start
+- **Health check** `/health` → Render restarts the app if it stops answering
+- **Rate limit** → strangers can't use up my free AI quota
+
+**Windows gotcha:** Windows saves line endings as CRLF; Linux shell scripts need LF or they fail
+("/bin/sh^M: not found"). `.gitattributes` forces LF.
+
+**🏆 Interview answer:**
+"OpsMind ships as a non-root Docker image with a health check and $PORT support, deployed via a Render blueprint
+where secrets live in the platform, not the repo. Rate limiting protects the LLM quota, and the RAG index builds on
+first start."
+
+---
+
 *Keep adding new questions here as I learn!*

@@ -96,8 +96,21 @@ opsmind/
 - [x] **Step 6** - Agent: 12 tools, human approval for actions, MCP server - see below
 - [x] **Step 7** - Multimodal: photo check, voice input, read aloud - see below
 - [x] **Step 8** - Fine-tune a small model: data + Colab notebook ready (training runs on a free Colab GPU) - see [finetune/](finetune/README.md)
-- [ ] **Step 9** - Model routing, safety, cost tracking, deploy online
+- [x] **Step 9** - Privacy masking, usage & cost tracking (/metrics), model routing with fallback, rate limit, deploy files - see below
 - [ ] **Step 10** - Demo video, blog post
+
+---
+
+## 🛡️ Step 9 - Safety, cost, routing, deploy
+
+| Feature | How |
+|---|---|
+| 🔒 Privacy | Card numbers, Aadhaar, PAN, phones, emails, OTPs are hidden **before** the AI sees them (`MASK_PII`) |
+| 🚩 Injection flag | "ignore your rules" messages are logged; can be blocked (`BLOCK_PROMPT_INJECTION`) |
+| 📊 Metrics | **http://localhost:8000/metrics** - calls, tokens, cost, speed (p50/p95), errors, safety events |
+| 🔀 Routing | `ROUTING_ENABLED=true`: easy → cheap model, hard → strong model, **falls back** if the strong one is busy |
+| 🚦 Rate limit | 30 requests per visitor per minute (`RATE_LIMIT_PER_MINUTE`) |
+| 🚀 Deploy | Docker + free Render blueprint - see [docs/DEPLOY.md](docs/DEPLOY.md) |
 
 ---
 
