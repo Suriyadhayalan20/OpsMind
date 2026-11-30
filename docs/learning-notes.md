@@ -1848,4 +1848,28 @@ uvicorn's reload with an extra include pattern for YAML files."
 
 ---
 
+## C50. How does the AI decide the priority level?
+
+**Simple meaning:** the AI follows the **rules I wrote** in `prompts/classify_ticket.md` (lines 10-16). 📏
+
+| Priority | My rule |
+|---|---|
+| 🔴 urgent | fraud, stolen money, hacked account, safety risk - act within minutes |
+| 🟠 high | customer is blocked RIGHT NOW, or a deadline in 1-2 days |
+| 🟡 medium | real problem, but can wait a few days |
+| 🟢 low | just a question |
+| + | Anger or "!!!" does NOT raise priority |
+
+**3 layers decide it:**
+1. **Rules** (the prompt) - the AI reads them and picks a level
+2. **Examples** (`ticket_examples` in the YAML) - the AI copies the pattern
+3. **Code check** - only the 4 allowed words pass (`Priority = Literal[...]` in `app/classifier.py`)
+
+**Real examples:** "Someone took 20,000" → urgent (stolen money). "Card not working, need cash today" → high (blocked now).
+"Charged twice for blood test, refund" → medium (real problem, can wait). "Interest rate?" → low (question).
+
+**Change the rules → the AI changes.** In Step 2, adding "anger does NOT raise priority" improved accuracy 62% → 83%.
+
+---
+
 *Keep adding new questions here as I learn!*

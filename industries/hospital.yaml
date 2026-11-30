@@ -11,3 +11,14 @@ sample_questions:
   - What are the visiting hours?
   - How do I book an appointment?
   - How can I pay my bill?
+
+ticket_categories:
+  appointment: Booking, changing, or cancelling a doctor appointment
+  billing: Bills, payments, insurance, or refunds
+  visiting: Visiting hours and visitor rules
+  emergency: Urgent medical help or an emergency
+ticket_examples:
+  - text: "I want to change my appointment with Dr. Kumar to next Monday."
+    result: {category: appointment, priority: low, sentiment: neutral, summary: "Patient wants to move an appointment to next Monday.", needs_human: false}
+  - text: "My father is having chest pain right now, what do I do?"
+    result: {category: emergency, priority: urgent, sentiment: negative, summary: "Caller reports a family member with chest pain now.", needs_human: true}
