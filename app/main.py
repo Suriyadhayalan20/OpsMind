@@ -136,6 +136,9 @@ def agent_page() -> FileResponse:
 def classify_page() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "classify.html")
 
+@app.get("/hello")
+def hello() -> dict:
+    return {"message": "Hello from Suriya!"}
 
 @app.get("/health")
 def health() -> dict:

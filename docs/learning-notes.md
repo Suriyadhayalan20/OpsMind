@@ -1821,4 +1821,31 @@ kept it off because the data didn't support it."
 
 ---
 
+## C49. Why do I have to restart after changing a YAML file?
+
+**Simple meaning:** the app reads the industry YAML files **once, when it starts**, and keeps them in memory. 🧠
+Reading files on every question would be slower. (Code: `@lru_cache` on `get_industries()` in `app/main.py`.)
+
+`--reload` only watches **`.py`** files by default - not YAML.
+
+**Fix - also watch YAML files:**
+```
+uvicorn app.main:app --reload --reload-include "*.yaml" --port 8002
+```
+Now saving a YAML file restarts the app by itself. ✅
+
+| You change... | What to do |
+|---|---|
+| `.py` code | nothing (`--reload` restarts) |
+| `industries/*.yaml` | restart, or use `--reload-include "*.yaml"` |
+| `prompts/*.md` | nothing - prompts are read fresh every time |
+| `data/<industry>/*.md` (company files) | run `python -m scripts.build_index`, then restart |
+| `.env` | restart |
+
+**🏆 Interview answer:**
+"Config is loaded once at startup and cached for speed, so config changes need a restart - in development I use
+uvicorn's reload with an extra include pattern for YAML files."
+
+---
+
 *Keep adding new questions here as I learn!*

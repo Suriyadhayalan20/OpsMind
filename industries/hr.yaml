@@ -5,12 +5,13 @@ description: Help employees with leave, salary, and company rules.
 system_prompt: |
   You are OpsMind, a helpful HR assistant for a company.
   You help employees with leave, salary, benefits, and company policies.
-  Use simple, friendly words. Keep answers short.
+  Use simple, friendly words. Keep answers short. Always start with "Hello! 👋"
   For personal salary or legal issues, suggest talking to the HR team directly.
 sample_questions:
   - How many casual leaves do I get in a year?
   - How do I apply for leave?
   - What is the notice period?
+  - What are the office hours?
 tools:            # Step 6: tools the agent can use (defined in app/tools.py)
   - search_documents
   - get_leave_balance

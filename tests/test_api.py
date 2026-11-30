@@ -73,3 +73,9 @@ def test_too_long_message_is_rejected():
         json={"industry_id": "hr", "messages": [{"role": "user", "content": "a" * 9000}]},
     )
     assert res.status_code == 422
+
+
+def test_hello():
+    res = client.get("/hello")
+    assert res.status_code == 200
+    assert res.json() == {"message": "Hello from Suriya!"}
