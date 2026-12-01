@@ -1872,4 +1872,34 @@ uvicorn's reload with an extra include pattern for YAML files."
 
 ---
 
+## C51. What is caching? (my first LinkedIn post, 2026-12-01)
+
+**Simple meaning:** save the answer once, give the same answer next time. Don't ask the AI again. 💾
+
+**Real-life example:** a teacher is asked "When is the exam?" 50 times.
+- Bad way: answer 50 times → tired, slow
+- Good way: write it on the board once → everyone reads it ⚡
+
+| | No cache | With cache |
+|---|---|---|
+| 5 people ask "leave policy?" | 5 LLM calls | 1 LLM call + 4 saved answers |
+| Speed | 3-4 sec each | first 3 sec, then instant |
+| Cost | pay 5 times | pay 1 time |
+
+**2 types:**
+1. **Exact cache** - same words only ("leave policy?" = "leave policy?")
+2. **Semantic cache** - same meaning, different words ("leave policy?" = "how many leaves do I get?").
+   Uses embeddings + similarity score (like my RAG search).
+
+**Danger:** if the HR document changes, the saved answer is old. ❌
+Fix = **cache invalidation** → delete saved answers when the document changes, or set an expiry time (TTL, e.g. 24 hours).
+
+**Don't cache:** personal answers ("my leave balance"), because each person's answer is different.
+
+**Interview answer:** "Many users ask the same questions. I use a semantic cache: I embed the question, and if a
+past question is very similar, I return the saved answer without calling the LLM. This cuts cost and latency.
+I clear the cache when source documents change, and never cache user-specific answers."
+
+---
+
 *Keep adding new questions here as I learn!*
